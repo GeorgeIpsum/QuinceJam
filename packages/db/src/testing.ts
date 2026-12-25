@@ -1,9 +1,12 @@
 // Other packages import this file inside workerd and type-check it without @types/node, so it has
 // no static import of `node:*` or of the migrator, and reaches Node globals through local types.
+import type { PlanId } from "@quincejam/entitlements";
 import postgres from "postgres";
+import { uuidv7 } from "uuidv7";
 // Type-only: loads the module that the declaration below augments.
 import type {} from "vitest";
-import { createDbFromUrl, type Db } from "./client";
+import { createDbFromUrl, type Db, type DbOrTx } from "./client";
+import { member, user, workspace } from "./schema";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -68,4 +71,54 @@ async function runAsAdmin(adminUrl: string, statement: string): Promise<void> {
   } finally {
     await admin.end({ timeout: 5 });
   }
+}
+
+export async function makeUser(
+  db: DbOrTx,
+  overrides?: Partial<typeof user.$inferInsert>,
+): Promise<typeof user.$inferSelect> {
+  const id = overrides?.id ?? uuidv7();
+  const rows = await db
+    .insert(user)
+    .values({
+      name: "Test User",
+      email: `user-${id}@example.test`,
+      emailVerified: true,
+      ...overrides,
+      id,
+    })
+    .returning();
+  return firstRow(rows);
+}
+
+/** Also inserts the owner's `member` row. `planId` has no effect yet. */
+export async function makeWorkspace(
+  db: DbOrTx,
+  input: { ownerId: string; planId?: PlanId } & Partial<typeof workspace.$inferInsert>,
+): Promise<typeof workspace.$inferSelect> {
+  const { ownerId, planId: _planId, ...overrides } = input;
+  const id = overrides.id ?? uuidv7();
+  const rows = await db
+    .insert(workspace)
+    .values({ name: "Workspace", slug: `ws-${id}`, ...overrides, id })
+    .returning();
+  await db.insert(member).values({ id: uuidv7(), workspaceId: id, userId: ownerId, role: "owner" });
+  return firstRow(rows);
+}
+
+export async function makeMember(
+  db: DbOrTx,
+  input: { workspaceId: string; userId: string; role?: "owner" | "admin" | "member" },
+): Promise<typeof member.$inferSelect> {
+  const rows = await db
+    .insert(member)
+    .values({ role: "member", ...input, id: uuidv7() })
+    .returning();
+  return firstRow(rows);
+}
+
+function firstRow<T>(rows: T[]): T {
+  const [row] = rows;
+  if (!row) throw new Error("The insert returned no row");
+  return row;
 }

@@ -8,6 +8,13 @@
       "when": 1798225346607,
       "tag": "0000_extensions_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798225699796,
+      "tag": "0001_auth",
+      "breakpoints": true
     }
   ]
 }

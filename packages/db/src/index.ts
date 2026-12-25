@@ -1,3 +1,26 @@
+import {
+  account,
+  invitation,
+  member,
+  passkey,
+  session,
+  user,
+  verification,
+  workspace,
+} from "./schema";
+
 export * from "./client";
 export * from "./schema";
 export * as schema from "./schema";
+
+/** The tables the Better Auth Drizzle adapter works on. */
+export const authSchema = {
+  user,
+  session,
+  account,
+  verification,
+  passkey,
+  workspace,
+  member,
+  invitation,
+};
