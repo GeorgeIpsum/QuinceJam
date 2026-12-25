@@ -1,5 +1,5 @@
 import { type Db, passkey, user } from "@quincejam/db";
-import { APIError } from "better-auth/api";
+import { APIError, getAuthoritativeSessionFromCtx } from "better-auth/api";
 import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import type { AuthEnv } from "./index";
@@ -48,6 +48,29 @@ export async function resolvePasskeyUser(
   });
 }
 
+type EndpointContext = Parameters<typeof getAuthoritativeSessionFromCtx>[0];
+
+/**
+ * Repeats the used-handle check when the passkey is about to be saved: a challenge issued before
+ * the user's first passkey stays valid after it. Only a signed-in user may add another passkey, and
+ * the plugin has already checked that the session belongs to `userId`. Two verifications at the
+ * same instant can still both pass.
+ */
+async function refuseSecondPasskeyWithoutSession(
+  db: Db,
+  ctx: EndpointContext,
+  userId: string,
+): Promise<void> {
+  // The cookie cache is not enough here: it can outlive a revoked session.
+  if (await getAuthoritativeSessionFromCtx(ctx)) return;
+  const [existing] = await db
+    .select({ id: passkey.id })
+    .from(passkey)
+    .where(eq(passkey.userId, userId))
+    .limit(1);
+  if (existing) throw new APIError("BAD_REQUEST");
+}
+
 export function passkeyOptions(env: AuthEnv, db: Db) {
   return {
     rpID: new URL(env.PUBLIC_WEB_URL).hostname,
@@ -56,6 +79,8 @@ export function passkeyOptions(env: AuthEnv, db: Db) {
     registration: {
       requireSession: false as const,
       resolveUser: ({ context }: { context?: string | null }) => resolvePasskeyUser(db, context),
+      afterVerification: ({ ctx, user }: { ctx: EndpointContext; user: { id: string } }) =>
+        refuseSecondPasskeyWithoutSession(db, ctx, user.id),
     },
   };
 }

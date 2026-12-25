@@ -1,4 +1,4 @@
-import { boardAcl, boards, type Db, shareLinks, usageEvents } from "@quincejam/db";
+import { boardAcl, boards, boardVersions, type Db, shareLinks, usageEvents } from "@quincejam/db";
 import { and, eq, inArray } from "drizzle-orm";
 
 const ROLE_RANK = { viewer: 1, commenter: 2, editor: 3, owner: 4 } as const;
@@ -28,6 +28,10 @@ export async function linkAnonymousUser(
       .update(shareLinks)
       .set({ createdBy: newUserId })
       .where(eq(shareLinks.createdBy, anonymousUserId));
+    await tx
+      .update(boardVersions)
+      .set({ authorId: newUserId })
+      .where(eq(boardVersions.authorId, anonymousUserId));
     await tx
       .update(usageEvents)
       .set({ userId: newUserId })
