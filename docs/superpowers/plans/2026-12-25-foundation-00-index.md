@@ -1436,12 +1436,12 @@ All under `/auth`, described in `spec/openapi.json` by Better Auth's `openAPI()`
 | GET | `/v1/boards/:boardId` | user+anon, scope `boards:read`, or share link | | `Board` | `boardsGet` | `boards_get` |
 | PATCH | `/v1/boards/:boardId` | user, scope `boards:write`, board role owner or editor | `UpdateBoardRequest` | `Board` | `boardsUpdate` | `boards_update` |
 | DELETE | `/v1/boards/:boardId` | user, scope `boards:write`, board role owner | | 204 | `boardsDelete` | `boards_delete` |
-| GET | `/v1/boards/:boardId/acl` | user, board role owner | | `AclList` | `boardAclList` | |
-| PUT | `/v1/boards/:boardId/acl` | user, board role owner | `PutAclRequest` | `AclEntry` | `boardAclPut` | |
-| DELETE | `/v1/boards/:boardId/acl/:principalType/:principalId` | user, board role owner | | 204 | `boardAclDelete` | |
-| GET | `/v1/boards/:boardId/share-links` | user, board role owner | | `ShareLinkList` | `shareLinksList` | |
-| POST | `/v1/boards/:boardId/share-links` | user, board role owner; needs `sharelinks.enabled`, and `sharelinks.password` when a password is set | `CreateShareLinkRequest` | `ShareLinkCreated` | `shareLinksCreate` | |
-| DELETE | `/v1/boards/:boardId/share-links/:shareLinkId` | user, board role owner | | 204 | `shareLinksRevoke` | |
+| GET | `/v1/boards/:boardId/acl` | user, scope `boards:read`, board role owner | | `AclList` | `boardAclList` | |
+| PUT | `/v1/boards/:boardId/acl` | user, scope `boards:write`, board role owner | `PutAclRequest` | `AclEntry` | `boardAclPut` | |
+| DELETE | `/v1/boards/:boardId/acl/:principalType/:principalId` | user, scope `boards:write`, board role owner | | 204 | `boardAclDelete` | |
+| GET | `/v1/boards/:boardId/share-links` | user, scope `boards:read`, board role owner | | `ShareLinkList` | `shareLinksList` | |
+| POST | `/v1/boards/:boardId/share-links` | user, scope `boards:write`, board role owner; needs `sharelinks.enabled`, and `sharelinks.password` when a password is set | `CreateShareLinkRequest` | `ShareLinkCreated` | `shareLinksCreate` | |
+| DELETE | `/v1/boards/:boardId/share-links/:shareLinkId` | user, scope `boards:write`, board role owner | | 204 | `shareLinksRevoke` | |
 | GET | `/v1/share/:token` | public, `RL_AUTH` | | `ShareLinkInfo` | `shareLinksResolve` | |
 | POST | `/v1/boards/:boardId/ticket` | user+anon (session, API key with `boards:read`, optionally a share token), `RL_AUTH` | `TicketRequest` | `Ticket` | `boardTicketCreate` | |
 | POST | `/v1/rooms/:roomId/ticket` | user+anon, `RL_AUTH`; needs `rooms.peer_enabled` | `RoomTicketRequest` | `Ticket` | `roomTicketCreate` | |

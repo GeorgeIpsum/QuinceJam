@@ -1,4 +1,4 @@
-import { boardAcl, boards, type Tx, user, withWorkspace } from "@quincejam/db";
+import { boardAcl, boards, member, type Tx, user, withWorkspace } from "@quincejam/db";
 import type { TicketRole } from "@quincejam/protocol/constants";
 import {
   AclEntrySchema,
@@ -34,7 +34,7 @@ export function registerAcl(app: Hono<AppEnv>): void {
   app.get(
     "/v1/boards/:boardId/acl",
     op({ operationId: "boardAclList", tag: TAG, ok: { status: 200, schema: AclListSchema } }),
-    requireAuth(),
+    requireAuth({ scopes: ["boards:read"] }),
     validate("param", BoardParamSchema),
     async (c) => {
       const { board } = await requireBoard(c, c.req.valid("param").boardId, "owner");
@@ -56,14 +56,14 @@ export function registerAcl(app: Hono<AppEnv>): void {
       ok: { status: 200, schema: AclEntrySchema },
       errors: [400, 401, 403, 404, 409, 429],
     }),
-    requireAuth(),
+    requireAuth({ scopes: ["boards:write"] }),
     validate("param", BoardParamSchema),
     validate("json", PutAclRequestSchema),
     async (c) => {
       const { board } = await requireBoard(c, c.req.valid("param").boardId, "owner");
       const { row, previousRole } = await putEntry(c, board, c.req.valid("json"));
       if (previousRole && ROLE_RANK[row.role] < ROLE_RANK[previousRole]) {
-        await revokeSockets(c, row);
+        await revokeSockets(c, board, { ...row, role: previousRole });
       }
       await auditEntry(c, board, "acl.put", row);
       return c.json(toAclEntry(row));
@@ -78,13 +78,13 @@ export function registerAcl(app: Hono<AppEnv>): void {
       ok: { status: 204 },
       errors: [400, 401, 403, 404, 409, 429],
     }),
-    requireAuth(),
+    requireAuth({ scopes: ["boards:write"] }),
     validate("param", AclParamSchema),
     async (c) => {
       const { boardId, ...target } = c.req.valid("param");
       const { board } = await requireBoard(c, boardId, "owner");
       const row = await deleteEntry(c, board, target);
-      await revokeSockets(c, row);
+      await revokeSockets(c, board, row);
       await auditEntry(c, board, "acl.delete", row);
       return c.body(null, 204);
     },
@@ -178,12 +178,43 @@ function isEntry(board: BoardRow, { principalType, principalId }: AclPrincipal) 
   );
 }
 
-/** Closes the user's live sockets on the board: their ticket still carries the old role. */
-async function revokeSockets(c: Context<AppEnv>, row: AclRow): Promise<void> {
-  if (row.principalType !== "user") return;
-  await boardRoomStub(c.env.BOARD_ROOM, row.boardId).revoke(row.principalId, {
-    reqId: c.var.reqId,
-  });
+/**
+ * Closes the live sockets of everyone who held a role through `before`, an entry that was lowered or
+ * removed: their ticket still carries the old role.
+ */
+async function revokeSockets(c: Context<AppEnv>, board: BoardRow, before: AclRow): Promise<void> {
+  const userIds =
+    before.principalType === "user"
+      ? [before.principalId]
+      : await membersRelyingOn(c, board, before.role);
+  const room = boardRoomStub(c.env.BOARD_ROOM, board.id);
+  await Promise.all(userIds.map((userId) => room.revoke(userId, { reqId: c.var.reqId })));
+}
+
+/** The members whose own entry and the board's visibility give them less than the workspace's `role`. */
+async function membersRelyingOn(
+  c: Context<AppEnv>,
+  board: BoardRow,
+  role: TicketRole,
+): Promise<string[]> {
+  // Members are editors of such a board, and a workspace entry gives no more than that.
+  if (board.visibility === "workspace") return [];
+  const members = await c.var
+    .db("nocache")
+    .select({ userId: member.userId, ownRole: boardAcl.role })
+    .from(member)
+    .leftJoin(
+      boardAcl,
+      and(
+        eq(boardAcl.boardId, board.id),
+        eq(boardAcl.principalType, "user"),
+        eq(boardAcl.principalId, member.userId),
+      ),
+    )
+    .where(eq(member.workspaceId, board.workspaceId));
+  return members
+    .filter(({ ownRole }) => !ownRole || ROLE_RANK[ownRole] < ROLE_RANK[role])
+    .map(({ userId }) => userId);
 }
 
 function auditEntry(

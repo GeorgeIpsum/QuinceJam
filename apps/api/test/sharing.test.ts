@@ -1,12 +1,12 @@
 import { sha256Hex } from "@quincejam/auth";
 import { boardAcl, shareLinks } from "@quincejam/db";
-import { makeShareLink } from "@quincejam/db/testing";
+import { makeApiKey, makeMember, makeShareLink } from "@quincejam/db/testing";
 import { resolveEntitlements } from "@quincejam/entitlements";
 import { getFakeCalls, setFakeMeter } from "@quincejam/protocol/testing";
 import { and, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { beforeEach, expect, it } from "vitest";
-import { api, audits, reset, rl, signIn, testDb } from "./helpers";
+import { beforeEach, expect, it, vi } from "vitest";
+import { api, audits, bearer, reset, rl, signIn, testDb } from "./helpers";
 
 const revoked = () =>
   getFakeCalls()
@@ -44,6 +44,68 @@ it("grants, downgrades and removes ACL entries, revoking live sockets", async ()
   expect(revoked()).toEqual([mate.userId, mate.userId]);
   expect((await api.del(`${acl}/user/${mate.userId}`, u.headers)).status).toBe(404);
   expect(audits().slice(1)).toEqual(["acl.put", "acl.put", "acl.delete"]);
+});
+
+it("revokes the members who lose access when the workspace entry is lowered or removed", async () => {
+  const { u, mate, board, acl } = await setup();
+  const [direct, outsider] = [await signIn(), await signIn()];
+  for (const { userId } of [mate, direct]) {
+    await makeMember(testDb(), { workspaceId: u.workspaceId, userId });
+  }
+  const put = async (principal_type: string, principal_id: string, role: string) =>
+    (await api.put(acl, { principal_type, principal_id, role }, u.headers)).status;
+  // The owner and `direct` keep their role through their own entry.
+  expect(await put("user", direct.userId, "editor")).toBe(200);
+  expect(await put("user", outsider.userId, "viewer")).toBe(200);
+  expect(await put("user", mate.userId, "viewer")).toBe(200);
+  expect(await put("workspace", u.workspaceId, "commenter")).toBe(200);
+  expect(await put("workspace", u.workspaceId, "editor")).toBe(200);
+  expect(revoked()).toEqual([]);
+  expect(await put("workspace", u.workspaceId, "commenter")).toBe(200);
+  expect(revoked()).toEqual([mate.userId]);
+  expect((await api.del(`${acl}/workspace/${u.workspaceId}`, u.headers)).status).toBe(204);
+  expect(revoked()).toEqual([mate.userId, mate.userId]);
+
+  // Workspace visibility makes every member an editor, whatever the entry says.
+  expect(await put("workspace", u.workspaceId, "editor")).toBe(200);
+  const visible = await api.patch(`/v1/boards/${board.id}`, { visibility: "workspace" }, u.headers);
+  expect(visible.status).toBe(200);
+  expect((await api.del(`${acl}/workspace/${u.workspaceId}`, u.headers)).status).toBe(204);
+  expect(revoked()).toHaveLength(2);
+});
+
+it("needs boards:read to list and boards:write to change sharing with an API key", async () => {
+  const { u, mate, acl, links } = await setup();
+  const key = async (scope: string) => {
+    const made = await makeApiKey(testDb(), {
+      workspaceId: u.workspaceId,
+      userId: u.userId,
+      scopes: [scope],
+    });
+    return bearer(made.key);
+  };
+  const [read, write, mcp] = [
+    await key("boards:read"),
+    await key("boards:write"),
+    await key("mcp"),
+  ];
+  const entry = { principal_type: "user", principal_id: mate.userId, role: "owner" };
+  const link = (await api.post(links, { role: "viewer" }, u.headers)).json;
+  const lists = async (headers: HeadersInit) => [
+    (await api.get(acl, headers)).status,
+    (await api.get(links, headers)).status,
+  ];
+  const writes = async (headers: HeadersInit) => [
+    (await api.put(acl, entry, headers)).status,
+    (await api.del(`${acl}/user/${mate.userId}`, headers)).status,
+    (await api.post(links, { role: "editor" }, headers)).status,
+    (await api.del(`${links}/${link.id}`, headers)).status,
+  ];
+  expect(await lists(read)).toEqual([200, 200]);
+  expect(await writes(read)).toEqual([403, 403, 403, 403]);
+  expect(await lists(mcp)).toEqual([403, 403]);
+  expect(await lists(write)).toEqual([403, 403]);
+  expect(await writes(write)).toEqual([200, 204, 201, 204]);
 });
 
 it("validates ACL principals and never leaves a board without an owner", async () => {
@@ -116,6 +178,20 @@ it("creates a share link once, stores only hashes, and resolves it publicly", as
   const dead = await api.get(`/v1/share/${link.token}`);
   expect([dead.status, dead.json.code]).toEqual([401, "SHARE_LINK_INVALID"]);
   expect(audits().slice(1)).toEqual(["sharelink.create", "sharelink.revoke"]);
+});
+
+it("keeps the share token out of the request log", async () => {
+  const { u, links } = await setup();
+  const { token } = (await api.post(links, { role: "editor" }, u.headers)).json;
+  const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    expect((await api.get(`/v1/share/${token}`)).status).toBe(200);
+    const logged = spy.mock.calls.flat().join("\n");
+    expect(logged).toContain('"path":"/v1/share/[redacted]"');
+    expect(logged).not.toContain(token);
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 it("gates passwords and share links by entitlement and rejects a past expiry", async () => {

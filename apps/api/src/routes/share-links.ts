@@ -36,7 +36,7 @@ export function registerShareLinks(app: Hono<AppEnv>): void {
       tag: TAG,
       ok: { status: 200, schema: ShareLinkListSchema },
     }),
-    requireAuth(),
+    requireAuth({ scopes: ["boards:read"] }),
     validate("param", BoardParamSchema),
     async (c) => {
       const { board } = await requireBoard(c, c.req.valid("param").boardId, "owner");
@@ -57,7 +57,7 @@ export function registerShareLinks(app: Hono<AppEnv>): void {
       tag: TAG,
       ok: { status: 201, schema: ShareLinkCreatedSchema },
     }),
-    requireAuth(),
+    requireAuth({ scopes: ["boards:write"] }),
     validate("param", BoardParamSchema),
     validate("json", CreateShareLinkRequestSchema),
     async (c) => {
@@ -110,7 +110,7 @@ export function registerShareLinks(app: Hono<AppEnv>): void {
   app.delete(
     "/v1/boards/:boardId/share-links/:shareLinkId",
     op({ operationId: "shareLinksRevoke", tag: TAG, ok: { status: 204 } }),
-    requireAuth(),
+    requireAuth({ scopes: ["boards:write"] }),
     validate("param", ShareLinkParamSchema),
     async (c) => {
       const { boardId, shareLinkId } = c.req.valid("param");
