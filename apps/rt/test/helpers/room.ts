@@ -23,11 +23,22 @@ export function signalDo(roomId: string): DurableObjectStub<Signaling> {
   return stubOf<Signaling>(env.SIGNALING, roomId);
 }
 
+/** A board belongs to one workspace, so tickets for the same board must agree on it. */
+const workspaces = new Map<string, string>();
+
+function workspaceOf(boardId: string): string {
+  const known = workspaces.get(boardId);
+  if (known !== undefined) return known;
+  const created = uuidv7();
+  workspaces.set(boardId, created);
+  return created;
+}
+
 /** The claims of a hosted editor without limits, unless `who` overrides them. */
 export function claims(bid: string, who: Who = {}): MintTicketInput {
   return {
     sub: uuidv7(),
-    wid: uuidv7(),
+    wid: workspaceOf(bid),
     cid: uuidv7(),
     role: "editor",
     anon: false,
