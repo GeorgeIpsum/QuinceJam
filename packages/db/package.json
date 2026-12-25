@@ -15,6 +15,9 @@
     "check": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
+  "dependencies": {
+    "@quincejam/entitlements": "workspace:*"
+  },
   "devDependencies": {
     "@quincejam/config": "workspace:*",
     "typescript": "catalog:",

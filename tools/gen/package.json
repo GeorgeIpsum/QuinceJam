@@ -9,7 +9,9 @@
   },
   "devDependencies": {
     "@quincejam/config": "workspace:*",
+    "tsx": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "yaml": "catalog:"
   }
 }
