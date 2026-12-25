@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { generateApiKey, hashSharePassword } from "@quincejam/auth";
-import { apiKeys, shareLinks } from "@quincejam/db";
-import { makeApiKey, makeBoard, makeShareLink } from "@quincejam/db/testing";
+import { apiKeys, member, shareLinks } from "@quincejam/db";
+import { makeApiKey, makeBoard, makeMember, makeShareLink } from "@quincejam/db/testing";
 import { resolveEntitlements } from "@quincejam/entitlements";
-import { setFakeMeter } from "@quincejam/protocol/testing";
-import { eq } from "drizzle-orm";
+import { getFakeCalls, setFakeMeter } from "@quincejam/protocol/testing";
+import { and, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { beforeEach, expect, it } from "vitest";
 import { createApp } from "../src/app";
@@ -93,6 +93,35 @@ it("resolves an API key and refuses tampered, expired, revoked and production te
   expect(
     (await who("/p", { headers: bearer(test.key), env: { QJ_ENV: "production" } })).status,
   ).toBe(401);
+});
+it("refuses an API key whose owner has left the workspace, before any quota is charged", async () => {
+  const [u, mate] = [await signIn(), await signIn()];
+  await makeMember(testDb(), { workspaceId: u.workspaceId, userId: mate.userId, role: "admin" });
+  const { key } = await makeApiKey(testDb(), { workspaceId: u.workspaceId, userId: mate.userId });
+  // The creator of a board is its owner, with or without a membership.
+  const created = await api.post(
+    "/v1/boards",
+    { title: "Mine", workspace_id: u.workspaceId },
+    mate.headers,
+  );
+  const board = `/v1/boards/${created.json.id}`;
+  expect([
+    (await who("/p", { headers: bearer(key) })).status,
+    (await api.get(board, bearer(key))).status,
+  ]).toEqual([200, 200]);
+
+  await testDb()
+    .delete(member)
+    .where(and(eq(member.workspaceId, u.workspaceId), eq(member.userId, mate.userId)));
+  reset();
+  const refused = await who("/p", { headers: bearer(key) });
+  expect([refused.status, refused.json]).toEqual([
+    401,
+    { code: "UNAUTHENTICATED", message: "Invalid API key" },
+  ]);
+  expect((await api.get(board, bearer(key))).status).toBe(401);
+  expect(getFakeCalls().filter(({ kind }) => kind === "meter")).toEqual([]);
+  expect(rl).toMatchObject({ free: ["ip:203.0.113.9", "ip:203.0.113.9"], pro: [] });
 });
 it("resolves share-link tokens from the query or the header, with the link password", async () => {
   const u = await signIn();

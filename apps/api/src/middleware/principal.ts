@@ -6,7 +6,7 @@ import {
   timingSafeEqual,
   verifySharePassword,
 } from "@quincejam/auth";
-import { apiKeys } from "@quincejam/db";
+import { apiKeys, member } from "@quincejam/db";
 import { SHARE_PASSWORD_HEADER, SHARE_TOKEN_HEADER } from "@quincejam/protocol/constants";
 import { isQjError, QjError } from "@quincejam/protocol/errors";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
@@ -54,7 +54,17 @@ async function authenticateApiKey(c: Context<AppEnv>, key: string): Promise<Prin
   if (!parsed || (parsed.mode === "test" && c.env.QJ_ENV === "production")) throw invalidApiKey();
 
   const db = c.var.db("nocache");
-  const [row] = await db.select().from(apiKeys).where(eq(apiKeys.prefix, parsed.prefix));
+  // A key stops working when its owner leaves the workspace: nothing revokes it then.
+  const isOwnerMember = and(
+    eq(member.workspaceId, apiKeys.workspaceId),
+    eq(member.userId, apiKeys.userId),
+  );
+  const [found] = await db
+    .select({ row: apiKeys })
+    .from(apiKeys)
+    .innerJoin(member, isOwnerMember)
+    .where(eq(apiKeys.prefix, parsed.prefix));
+  const row = found?.row;
   if (!row || !timingSafeEqual(await sha256Hex(key), row.keyHash)) throw invalidApiKey();
   if (row.revokedAt || isPast(row.expiresAt)) throw invalidApiKey();
 
