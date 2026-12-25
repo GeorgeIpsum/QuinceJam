@@ -139,6 +139,18 @@ it("web serves the SPA everywhere and is the front door only in development", ()
   }
 });
 
+it("web builds its Worker bundle to dist/worker/index.js, the path of index section 7", () => {
+  // wrangler names the bundle after `main` (src/worker.ts), so the dry-run writes worker.js.
+  // Plans 07 and 08 read apps/web/dist/worker/index.js: the rename is part of the contract.
+  expect(readJson("apps/web/package.json").scripts.build).toBe(
+    [
+      "vite build",
+      "wrangler deploy --dry-run --outdir dist/worker",
+      "mv dist/worker/worker.js dist/worker/index.js",
+    ].join(" && "),
+  );
+});
+
 it("api declares every binding of index 4.4 in every block", () => {
   for (const { e, x, b } of blocks("api")) {
     expect(b.hyperdrive).toHaveLength(2);
