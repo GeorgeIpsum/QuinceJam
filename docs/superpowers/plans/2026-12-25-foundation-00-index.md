@@ -1444,8 +1444,8 @@ All under `/auth`, described in `spec/openapi.json` by Better Auth's `openAPI()`
 | DELETE | `/v1/boards/:boardId/share-links/:shareLinkId` | user, scope `boards:write`, board role owner | | 204 | `shareLinksRevoke` | |
 | GET | `/v1/share/:token` | public, `RL_AUTH` | | `ShareLinkInfo` | `shareLinksResolve` | |
 | POST | `/v1/boards/:boardId/ticket` | user+anon (session, API key with `boards:read`, optionally a share token), `RL_AUTH` | `TicketRequest` | `Ticket` | `boardTicketCreate` | |
-| POST | `/v1/rooms/:roomId/ticket` | user+anon, `RL_AUTH`; needs `rooms.peer_enabled` | `RoomTicketRequest` | `Ticket` | `roomTicketCreate` | |
-| POST | `/v1/turn/credentials` | user+anon | | `TurnCredentials` | `turnCredentialsCreate` | |
+| POST | `/v1/rooms/:roomId/ticket` | user+anon, scope `boards:write`, `RL_AUTH`; needs `rooms.peer_enabled` | `RoomTicketRequest` | `Ticket` | `roomTicketCreate` | |
+| POST | `/v1/turn/credentials` | user+anon, scope `boards:write` | | `TurnCredentials` | `turnCredentialsCreate` | |
 | GET | `/v1/api-keys` | admin | query `workspace_id?` | `ApiKeyList` | `apiKeysList` | |
 | POST | `/v1/api-keys` | admin (session only, never an API key) | `CreateApiKeyRequest` | `ApiKeyCreated` | `apiKeysCreate` | |
 | DELETE | `/v1/api-keys/:apiKeyId` | admin | | 204 | `apiKeysRevoke` | |

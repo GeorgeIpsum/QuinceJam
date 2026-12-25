@@ -30,7 +30,7 @@ export function registerTurn(app: Hono<AppEnv>): void {
       ok: { status: 201, schema: TurnCredentialsSchema },
       errors: [400, 401, 403, 404, 429, 501, 502],
     }),
-    requireAuth({ allowAnonymous: true }),
+    requireAuth({ scopes: ["boards:write"], allowAnonymous: true }),
     async (c) => {
       const { TURN_KEY_ID, TURN_API_TOKEN } = c.env;
       if (!TURN_KEY_ID || !TURN_API_TOKEN) {

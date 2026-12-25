@@ -1,3 +1,4 @@
+import type { ApiScope } from "@quincejam/auth";
 import { TEST_TICKET_SECRET } from "@quincejam/auth/testing";
 import { verifyTicket } from "@quincejam/auth/ticket";
 import { shareLinks, usageEvents } from "@quincejam/db";
@@ -218,6 +219,40 @@ it("room tickets: the host opens, guests join only an open room", async () => {
   expect((await claimsOf(ephemeral)).mode).toBe("ephemeral");
   setFakeMeter(ents({ "rooms.peer_enabled": { kind: "flag", value: false } }));
   expect((await api.post(url, asHost, host.headers)).json.feature_key).toBe("rooms.peer_enabled");
+});
+
+it("an API key needs boards:write to host or join a room and to mint TURN credentials", async () => {
+  const { workspaceId, userId } = await signIn();
+  const keyWith = async (scopes: ApiScope[]) =>
+    bearer((await makeApiKey(testDb(), { workspaceId, userId, scopes })).key);
+  const url = `/v1/rooms/${uuidv7()}/ticket`;
+  setFakeSignaling({ open: true, hostUid: userId, workspaceId, peers: 1 });
+  const upstream = vi
+    .spyOn(globalThis, "fetch")
+    .mockImplementation(async () => Response.json({ iceServers: [] }, { status: 201 }));
+  const attempt = async (headers: Awaited<ReturnType<typeof keyWith>>) => [
+    await api.post(url, { mode: "peer", host: true, workspace_id: workspaceId }, headers),
+    await api.post(url, { mode: "peer", host: false }, headers),
+    await api.post("/v1/turn/credentials", undefined, headers, {
+      TURN_KEY_ID: "key1",
+      TURN_API_TOKEN: "tok",
+    }),
+  ];
+
+  for (const scopes of [["boards:read"], ["mcp"]] satisfies ApiScope[][]) {
+    const refused = await attempt(await keyWith(scopes));
+    expect(refused.map((r) => [r.status, r.json.details])).toEqual(
+      Array(3).fill([403, { required: ["boards:write"] }]),
+    );
+  }
+  expect(upstream).not.toHaveBeenCalled();
+
+  const allowed = await attempt(await keyWith(["boards:write"]));
+  expect(allowed.map((r) => [r.status, r.json.role])).toEqual([
+    [201, "owner"],
+    [201, "editor"],
+    [201, undefined],
+  ]);
 });
 
 it("TURN credentials come from Cloudflare and degrade cleanly", async () => {

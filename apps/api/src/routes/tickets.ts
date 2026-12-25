@@ -81,7 +81,7 @@ export function registerTickets(app: Hono<AppEnv>): void {
       errors: [400, 401, 403, 404, 409, 429],
     }),
     rateLimit("auth"),
-    requireAuth({ allowAnonymous: true }),
+    requireAuth({ scopes: ["boards:write"], allowAnonymous: true }),
     validate("param", RoomParamSchema),
     validate("json", RoomTicketRequestSchema),
     async (c) => {
