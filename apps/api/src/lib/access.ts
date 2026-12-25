@@ -1,0 +1,122 @@
+import type { Principal } from "@quincejam/auth";
+import { boardAcl, boards, type DbOrTx, member } from "@quincejam/db";
+import type { TicketRole } from "@quincejam/protocol/constants";
+import { QjError } from "@quincejam/protocol/errors";
+import { and, eq, isNull, or } from "drizzle-orm";
+import type { Context } from "hono";
+import type { AppEnv } from "../app-env";
+
+export type WorkspaceRole = "owner" | "admin" | "member";
+export type BoardRow = typeof boards.$inferSelect;
+
+export const ROLE_RANK: Record<TicketRole, number> = {
+  viewer: 1,
+  commenter: 2,
+  editor: 3,
+  owner: 4,
+};
+
+const WORKSPACE_ROLE_RANK: Record<WorkspaceRole, number> = { member: 1, admin: 2, owner: 3 };
+
+/** The user's role in the workspace; `null` for a non-member. */
+export async function workspaceRole(
+  db: DbOrTx,
+  workspaceId: string,
+  userId: string,
+): Promise<WorkspaceRole | null> {
+  const [row] = await db
+    .select({ role: member.role })
+    .from(member)
+    .where(and(eq(member.workspaceId, workspaceId), eq(member.userId, userId)));
+  // The table's check constraint allows only these three roles.
+  return row ? (row.role as WorkspaceRole) : null;
+}
+
+/**
+ * The workspace a request is about: `requested`, or else the caller's current one. A workspace the
+ * caller is not in, or that is not the API key's own, is `NOT_FOUND`.
+ */
+export async function requireWorkspace(
+  c: Context<AppEnv>,
+  requested: string | undefined,
+  min: WorkspaceRole,
+): Promise<{ workspaceId: string; role: WorkspaceRole }> {
+  const principal = currentPrincipal(c);
+  const workspaceId = requested ?? principal.workspaceId;
+  if (!workspaceId) throw new QjError("BAD_REQUEST", "workspace_id is required");
+
+  const isForeign = principal.type === "api_key" && principal.workspaceId !== workspaceId;
+  const role =
+    principal.userId && !isForeign
+      ? await workspaceRole(c.var.db("nocache"), workspaceId, principal.userId)
+      : null;
+  if (!role) throw new QjError("NOT_FOUND", "Workspace not found");
+  if (WORKSPACE_ROLE_RANK[role] < WORKSPACE_ROLE_RANK[min]) {
+    throw new QjError("FORBIDDEN", `This needs the workspace role ${min}`);
+  }
+  return { workspaceId, role };
+}
+
+/**
+ * The highest role that the user's ACL entry, the workspace's ACL entry, the board's visibility and
+ * the share link give; `null` when none does. The workspace's entry and the visibility count for
+ * members only.
+ */
+export async function boardRole(
+  db: DbOrTx,
+  input: { board: BoardRow; userId: string | null; shareLink?: Principal["shareLink"] },
+): Promise<TicketRole | null> {
+  const { board, userId, shareLink } = input;
+  const roles: TicketRole[] = [];
+  if (shareLink?.boardId === board.id) roles.push(shareLink.role);
+
+  if (userId) {
+    const entryOf = (type: "user" | "workspace", id: string) =>
+      and(eq(boardAcl.principalType, type), eq(boardAcl.principalId, id));
+    const entries = await db
+      .select({ type: boardAcl.principalType, role: boardAcl.role })
+      .from(boardAcl)
+      .where(
+        and(
+          eq(boardAcl.boardId, board.id),
+          or(entryOf("user", userId), entryOf("workspace", board.workspaceId)),
+        ),
+      );
+    const isMember = (await workspaceRole(db, board.workspaceId, userId)) !== null;
+    for (const { type, role } of entries) if (type === "user" || isMember) roles.push(role);
+    if (isMember && board.visibility === "workspace") roles.push("editor");
+  }
+
+  return roles.reduce<TicketRole | null>(
+    (best, role) => (best && ROLE_RANK[best] >= ROLE_RANK[role] ? best : role),
+    null,
+  );
+}
+
+/** Loads a board the caller can see and checks their role. A board they cannot see is `NOT_FOUND`. */
+export async function requireBoard(
+  c: Context<AppEnv>,
+  boardId: string,
+  min: TicketRole,
+): Promise<{ board: BoardRow; role: TicketRole }> {
+  const { type, userId, workspaceId, shareLink } = currentPrincipal(c);
+  const db = c.var.db("nocache");
+  const [board] = await db
+    .select()
+    .from(boards)
+    .where(and(eq(boards.id, boardId), isNull(boards.deletedAt)));
+
+  const isForeign = type === "api_key" && board?.workspaceId !== workspaceId;
+  const role = board && !isForeign ? await boardRole(db, { board, userId, shareLink }) : null;
+  if (!board || !role) throw new QjError("NOT_FOUND", "Board not found");
+  if (ROLE_RANK[role] < ROLE_RANK[min]) {
+    throw new QjError("FORBIDDEN", `This needs the board role ${min}`);
+  }
+  return { board, role };
+}
+
+function currentPrincipal(c: Context<AppEnv>): Principal {
+  const { principal } = c.var;
+  if (!principal) throw new QjError("UNAUTHENTICATED", "Sign in or send an API key");
+  return principal;
+}
