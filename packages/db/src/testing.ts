@@ -7,7 +7,7 @@ import { uuidv7 } from "uuidv7";
 import type {} from "vitest";
 import { createDbFromUrl, type Db, type DbOrTx } from "./client";
 import { sha256Hex } from "./hash";
-import { boards, member, shareLinks, user, workspace } from "./schema";
+import { apiKeys, boards, member, shareLinks, user, webhooks, workspace } from "./schema";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -151,6 +151,58 @@ export async function makeShareLink(
     })
     .returning();
   return { row: firstRow(rows), token };
+}
+
+/** Returns the plain key too; the row holds only its prefix and hash. */
+export async function makeApiKey(
+  db: DbOrTx,
+  input: { workspaceId: string; userId: string; scopes?: string[] },
+): Promise<{ row: typeof apiKeys.$inferSelect; key: string }> {
+  const prefix = randomPrefix();
+  const key = `qj_test_${prefix}_${randomHex(32)}`;
+  const rows = await db
+    .insert(apiKeys)
+    .values({
+      name: "Test key",
+      scopes: ["boards:read", "boards:write"],
+      ...input,
+      id: uuidv7(),
+      prefix,
+      keyHash: await sha256Hex(key),
+    })
+    .returning();
+  return { row: firstRow(rows), key };
+}
+
+/** Returns the plain secret too, which matches the row unless `secretHash` is overridden. */
+export async function makeWebhook(
+  db: DbOrTx,
+  input: { workspaceId: string; events?: string[] } & Partial<typeof webhooks.$inferInsert>,
+): Promise<{ row: typeof webhooks.$inferSelect; secret: string }> {
+  const secret = `whsec_${randomHex(32)}`;
+  const rows = await db
+    .insert(webhooks)
+    .values({
+      url: "https://example.test/hook",
+      secretHash: await sha256Hex(secret),
+      events: ["ping", "board.created", "board.updated", "board.deleted", "board.snapshotted"],
+      ...input,
+      id: input.id ?? uuidv7(),
+    })
+    .returning();
+  return { row: firstRow(rows), secret };
+}
+
+/** Eight characters of [a-z0-9]. */
+function randomPrefix(): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return Array.from(bytes, (byte) => alphabet.charAt(byte % alphabet.length)).join("");
+}
+
+function randomHex(byteCount: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(byteCount));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function base64url(bytes: Uint8Array): string {

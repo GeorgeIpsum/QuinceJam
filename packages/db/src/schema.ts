@@ -23,3 +23,4 @@ export {
   usagePeriod,
   webhookDeliveryStatus,
 } from "./schema/enums";
+export { apiKeys, webhookDeliveries, webhooks } from "./schema/programmatic";
