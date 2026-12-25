@@ -12,8 +12,17 @@
     "check": "tsc --noEmit",
     "test": "vitest run --passWithNoTests"
   },
+  "dependencies": {
+    "@quincejam/db": "workspace:*",
+    "@quincejam/log": "workspace:*",
+    "@quincejam/protocol": "workspace:*",
+    "@tilli.dev/nudge.js": "catalog:",
+    "aws4fetch": "catalog:"
+  },
   "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
     "@quincejam/config": "workspace:*",
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

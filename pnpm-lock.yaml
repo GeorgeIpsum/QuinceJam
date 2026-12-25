@@ -18,9 +18,15 @@ catalogs:
     '@playwright/test':
       specifier: 1.66.1
       version: 1.66.1
+    '@tilli.dev/nudge.js':
+      specifier: 0.2.0
+      version: 0.2.0
     '@types/node':
       specifier: 22.20.8
       version: 22.20.8
+    aws4fetch:
+      specifier: 1.0.20
+      version: 1.0.20
     drizzle-kit:
       specifier: 0.31.11
       version: 0.31.11
@@ -265,10 +271,32 @@ importers:
         version: 4.116.0(@cloudflare/workers-types@5.20260730.1)
 
   packages/adapters:
+    dependencies:
+      '@quincejam/db':
+        specifier: workspace:*
+        version: link:../db
+      '@quincejam/log':
+        specifier: workspace:*
+        version: link:../log
+      '@quincejam/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@tilli.dev/nudge.js':
+        specifier: 'catalog:'
+        version: 0.2.0
+      aws4fetch:
+        specifier: 'catalog:'
+        version: 1.0.20
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20260730.1
       '@quincejam/config':
         specifier: workspace:*
         version: link:../config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
@@ -1528,6 +1556,10 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
+  '@tilli.dev/nudge.js@0.2.0':
+    resolution: {integrity: sha512-CtwDBhj58xy9C0OaxWfDfKeUJmKHJ+3XDZzROZwVqu73ol/puwpkY6I9CMC9P3x7nw7JJpY4nt5lWNa5BzZQ4A==}
+    engines: {node: '>=22'}
+
   '@turbo/darwin-64@2.11.17':
     resolution: {integrity: sha512-MpAFeWLH3DSXtT/N47Ix8LceqMuFXiPc9PBkRSu7vcx+0rUcQwzWP0SOfhxeceKxcoyT15H4LTxKb8JCwtrE8Q==}
     cpu: [x64]
@@ -1602,6 +1634,9 @@ packages:
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   blake3-wasm@2.1.5:
     resolution: {integrity: sha512-F1+K8EbfOZE49dtoPtmxUQrpXaBIl3ICvasLh+nJta0xkz+9kF/7uet9fLnwKqhDrmj6g+6K3Tw9yQPUg2ka5g==}
@@ -2817,6 +2852,8 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
+  '@tilli.dev/nudge.js@0.2.0': {}
+
   '@turbo/darwin-64@2.11.17':
     optional: true
 
@@ -2890,6 +2927,8 @@ snapshots:
       tinyrainbow: 3.2.1
 
   assertion-error@2.0.1: {}
+
+  aws4fetch@1.0.20: {}
 
   blake3-wasm@2.1.5: {}
 
