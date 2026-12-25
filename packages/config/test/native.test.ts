@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+import { readText } from "./helpers";
+
+describe("Cargo workspace", () => {
+  it("is a virtual workspace named qj-cargo on resolver 3", () => {
+    const toml = readText("Cargo.toml");
+    expect(toml).toContain('members = ["crates/*"]');
+    expect(toml).toContain('resolver = "3"');
+    expect(toml).toMatch(/\[workspace\.metadata\]\nname = "qj-cargo"/);
+    expect(toml).not.toMatch(/^\[package\]/m);
+  });
+
+  it("pins the shared dependency versions of index 3.2", () => {
+    const toml = readText("Cargo.toml");
+    for (const line of [
+      'loro = "=1.17.1"',
+      'wasm-bindgen = "0.2.131"',
+      'serde = "1"',
+      'serde_json = "1"',
+      'clap = "4.6"',
+      'reqwest = "0.13"',
+      'tokio = "1"',
+      'tokio-tungstenite = "0.30"',
+      'progenitor = "0.17.1"',
+      'progenitor-client = "0.17.1"',
+      'rmp-serde = "1.3"',
+      'typify = "0.11"',
+    ]) {
+      expect(toml).toContain(line);
+    }
+  });
+
+  it("uses stable Rust with the wasm32 target", () => {
+    const toml = readText("rust-toolchain.toml");
+    expect(toml).toContain('channel = "stable"');
+    expect(toml).toContain('targets = ["wasm32-unknown-unknown"]');
+  });
+
+  it("locks the whole Loro engine to the line loro 1.17.1 shipped with", () => {
+    const lock = readText("Cargo.lock");
+    const version = (name: string) =>
+      lock.match(new RegExp(`name = "${name}"\\nversion = "([^"]+)"`))?.[1];
+    expect(version("loro")).toBe("1.17.1");
+    expect(version("loro-internal")).toBe("1.17.1");
+    expect(version("loro-common")).toBe("1.17.0");
+    expect(version("loro-kv-store")).toBe("1.17.0");
+    expect(version("loro-delta")).toBe("1.13.0");
+    expect(version("loro_fractional_index")).toBe("1.13.0");
+  });
+
+  it("declares the three crates with their kinds", () => {
+    expect(readText("crates/qj-doc/Cargo.toml")).toContain('crate-type = ["cdylib", "rlib"]');
+    expect(readText("crates/qj-doc/Cargo.toml")).toContain('wasm = ["dep:wasm-bindgen"]');
+    expect(readText("crates/qj-sdk/Cargo.toml")).toContain('name = "qj-sdk"');
+    expect(readText("crates/qj-cli/Cargo.toml")).toMatch(/\[\[bin\]\]\nname = "qj"/);
+  });
+});
