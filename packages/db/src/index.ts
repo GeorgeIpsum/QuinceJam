@@ -9,6 +9,7 @@ import {
   workspace,
 } from "./schema";
 
+export { type RecordAuditInput, recordAudit } from "./audit";
 export * from "./client";
 export { seedPlans } from "./plans";
 export * from "./schema";

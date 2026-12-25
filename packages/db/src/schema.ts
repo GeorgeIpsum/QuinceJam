@@ -31,3 +31,4 @@ export {
   webhookDeliveryStatus,
 } from "./schema/enums";
 export { apiKeys, webhookDeliveries, webhooks } from "./schema/programmatic";
+export { auditEvents, jobState, usageCounters } from "./schema/usage";
