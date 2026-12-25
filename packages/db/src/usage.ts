@@ -14,7 +14,8 @@ export interface RecordUsageInput {
   /**
    * Part of the conflict target, so a retry must send the same value. Defaults to now. A value at
    * or past the partition horizon is stored at the last instant before it, with the value sent
-   * kept in meta.claimedOccurredAt, and at most once per idempotencyKey.
+   * kept in meta.claimedOccurredAt. A value in a later UTC month than the current one is stored
+   * only when no event has this idempotencyKey yet, whatever occurredAt that event has.
    */
   occurredAt?: Date;
   meta?: Record<string, unknown>;
@@ -37,9 +38,15 @@ function partitionHorizon(now: Date): number {
  *
  * An occurredAt at or past the partition horizon would go to usage_events_default, where one such
  * row stops pg_partman creating any further partition. It is stored at the last instant before the
- * horizon instead. That instant is the same all month, so the unique key still catches a retry in
- * the same month, and a lookup by idempotency key catches a later one. Only two calls racing
- * across a month boundary can both insert.
+ * horizon instead. That instant is the same all month, so the unique key catches a retry in the
+ * same month. In a later month the horizon has moved: the same event is stored at another instant,
+ * or as sent once the horizon has passed it, and the unique key no longer matches. A lookup by
+ * idempotency key alone therefore runs first for every occurredAt that a call in the last three
+ * months could have moved, which is any time from the start of the next UTC month. An event dated
+ * up to the end of the current month costs one statement, as before.
+ *
+ * Such an event can still be stored twice in two cases: the two calls overlap while a UTC month
+ * ends, or the retry comes more than three calendar months after the first call.
  */
 export async function recordUsage(
   db: DbOrTx,
@@ -55,7 +62,10 @@ export async function recordUsage(
   const claimed = input.occurredAt ?? now;
   const horizon = partitionHorizon(now);
   const pastHorizon = claimed.getTime() >= horizon;
-  if (pastHorizon) {
+  // The horizon of a call up to PREMAKE_MONTHS - 1 months ago was at least the start of next month.
+  const mayHaveBeenMoved =
+    claimed.getTime() >= Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1);
+  if (mayHaveBeenMoved) {
     const stored = await db
       .select({ id: usageEvents.id })
       .from(usageEvents)

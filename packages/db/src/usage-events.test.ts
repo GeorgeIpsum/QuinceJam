@@ -202,6 +202,36 @@ test("an event past the premade partitions that is retried in a later month is n
   expect(await partitionOf(future.idempotencyKey)).toMatch(/^usage_events_p\d{8}$/);
 });
 
+test.each([1, 3])(
+  "an event moved back from the horizon month is not stored again when retried %i month(s) later",
+  async (monthsLater) => {
+    const start = new Date();
+    vi.setSystemTime(start); // held still, so the first call's horizon is known
+    try {
+      const month = (ahead: number, day: number, hour = 0) =>
+        Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + ahead, day, hour);
+      // In the horizon month now, before the horizon once the month has turned: the retry is not moved.
+      const claimed = new Date(month(4, 15));
+      const e = event({ occurredAt: claimed });
+      expect(await recordUsage(db(), e)).toEqual({ inserted: true });
+      vi.setSystemTime(month(monthsLater, 1, 1));
+      expect(await recordUsage(db(), e)).toEqual({ inserted: false });
+      const rows = await db()
+        .select({ occurredAt: usageEvents.occurredAt, meta: usageEvents.meta })
+        .from(usageEvents)
+        .where(eq(usageEvents.idempotencyKey, e.idempotencyKey));
+      expect(rows).toEqual([
+        {
+          occurredAt: new Date(lastStorable(start.getTime())),
+          meta: { claimedOccurredAt: claimed.toISOString() },
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("an event past the premade partitions does not stop maintenance creating its month", async () => {
   const own = await createTestDatabase(); // premake is changed below
   try {
