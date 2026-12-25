@@ -1446,9 +1446,9 @@ All under `/auth`, described in `spec/openapi.json` by Better Auth's `openAPI()`
 | POST | `/v1/boards/:boardId/ticket` | user+anon (session, API key with `boards:read`, optionally a share token), `RL_AUTH` | `TicketRequest` | `Ticket` | `boardTicketCreate` | |
 | POST | `/v1/rooms/:roomId/ticket` | user+anon, scope `boards:write`, `RL_AUTH`; needs `rooms.peer_enabled` | `RoomTicketRequest` | `Ticket` | `roomTicketCreate` | |
 | POST | `/v1/turn/credentials` | user+anon, scope `boards:write` | | `TurnCredentials` | `turnCredentialsCreate` | |
-| GET | `/v1/api-keys` | admin | query `workspace_id?` | `ApiKeyList` | `apiKeysList` | |
+| GET | `/v1/api-keys` | admin, scope `workspace:admin` | query `workspace_id?` | `ApiKeyList` | `apiKeysList` | |
 | POST | `/v1/api-keys` | admin (session only, never an API key) | `CreateApiKeyRequest` | `ApiKeyCreated` | `apiKeysCreate` | |
-| DELETE | `/v1/api-keys/:apiKeyId` | admin | | 204 | `apiKeysRevoke` | |
+| DELETE | `/v1/api-keys/:apiKeyId` | admin, scope `workspace:admin` | | 204 | `apiKeysRevoke` | |
 | GET | `/v1/webhooks` | admin, scope `workspace:admin` | query `workspace_id?` | `WebhookList` | `webhooksList` | |
 | POST | `/v1/webhooks` | admin, scope `workspace:admin`; `requireEntitlement("webhooks.max")` | `CreateWebhookRequest` | `WebhookCreated` | `webhooksCreate` | |
 | GET | `/v1/webhooks/:webhookId` | admin, scope `workspace:admin` | | `Webhook` | `webhooksGet` | |

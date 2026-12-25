@@ -60,6 +60,31 @@ it("issues an API key once, stores its hash, and the key works until revoked", a
   expect((await api.get("/v1/boards", bearer(created.key))).status).toBe(401);
   expect(audits()).toEqual(["apikey.create", "apikey.create", "apikey.revoke"]);
 });
+it("lets an API key list and revoke keys only with the workspace:admin scope", async () => {
+  const u = await signIn();
+  const owner = { workspaceId: u.workspaceId, userId: u.userId };
+  const read = await makeApiKey(testDb(), { ...owner, scopes: ["boards:read"] });
+  const target = await makeApiKey(testDb(), owner);
+  const revokedAt = async () =>
+    (await testDb().select().from(apiKeys).where(eq(apiKeys.id, target.row.id)))[0]?.revokedAt;
+  const url = `/v1/api-keys/${target.row.id}`;
+  for (const res of [
+    await api.get("/v1/api-keys", bearer(read.key)),
+    await api.del(url, bearer(read.key)),
+  ]) {
+    expect([res.status, res.json]).toMatchObject([
+      403,
+      { code: "FORBIDDEN", details: { required: ["workspace:admin"] } },
+    ]);
+  }
+  expect([await revokedAt(), audits()]).toEqual([null, []]);
+
+  const admin = await makeApiKey(testDb(), { ...owner, scopes: ["workspace:admin"] });
+  const list = await api.get("/v1/api-keys", bearer(admin.key));
+  expect([list.status, list.json.items.length]).toEqual([200, 3]);
+  expect((await api.del(url, bearer(admin.key))).status).toBe(204);
+  expect([await revokedAt(), audits()]).toEqual([expect.any(Date), ["apikey.revoke"]]);
+});
 it("creates a webhook with a one-time secret, enforces webhooks.max, and releases on delete", async () => {
   const u = await signIn();
   const res = await api.post(

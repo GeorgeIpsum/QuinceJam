@@ -1817,9 +1817,9 @@ git commit -m "feat(api): board and room tickets, TURN credentials"
 
 | Route | Chain | Notes |
 |---|---|---|
-| GET `/v1/api-keys` `apiKeysList` | `requireAuth()`, `validate("query", WorkspaceQuerySchema)` | admin |
+| GET `/v1/api-keys` `apiKeysList` | `requireAuth({ scopes: ["workspace:admin"] })`, `validate("query", WorkspaceQuerySchema)` | admin |
 | POST `/v1/api-keys` `apiKeysCreate` | `requireAuth()`, `validate("json", CreateApiKeyRequestSchema)` | 201; admin; session only |
-| DELETE `/v1/api-keys/:apiKeyId` `apiKeysRevoke` | `requireAuth()` | 204; admin |
+| DELETE `/v1/api-keys/:apiKeyId` `apiKeysRevoke` | `requireAuth({ scopes: ["workspace:admin"] })` | 204; admin |
 | GET `/v1/webhooks` `webhooksList` | `hooks`, `validate("query", WorkspaceQuerySchema)` | |
 | POST `/v1/webhooks` `webhooksCreate` | `hooks`, `validate("json", CreateWebhookRequestSchema)`, URL check, `requireEntitlement("webhooks.max")` | 201 |
 | GET `/v1/webhooks/:webhookId` `webhooksGet` | `hooks` | |

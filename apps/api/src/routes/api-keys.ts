@@ -28,7 +28,7 @@ export function registerApiKeys(app: Hono<AppEnv>): void {
   app.get(
     "/v1/api-keys",
     op({ operationId: "apiKeysList", tag: TAG, ok: { status: 200, schema: ApiKeyListSchema } }),
-    requireAuth(),
+    requireAuth({ scopes: ["workspace:admin"] }),
     validate("query", WorkspaceQuerySchema),
     async (c) => {
       const { workspaceId } = await requireWorkspace(c, c.req.valid("query").workspace_id, "admin");
@@ -94,7 +94,7 @@ export function registerApiKeys(app: Hono<AppEnv>): void {
   app.delete(
     "/v1/api-keys/:apiKeyId",
     op({ operationId: "apiKeysRevoke", tag: TAG, ok: { status: 204 } }),
-    requireAuth(),
+    requireAuth({ scopes: ["workspace:admin"] }),
     validate("param", ApiKeyParamSchema),
     async (c) => {
       const db = c.var.db("nocache");
