@@ -32,6 +32,7 @@ import {
   type SocketAttachment,
   sendAll,
   sendError,
+  shut,
 } from "../ws/sockets";
 import { shouldSnapshot } from "./policy";
 import { BoardStore } from "./store";
@@ -116,7 +117,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
       }
       // The client is answered first: a fault in storage would also fail the lookups for the log.
       sendError(ws, new QjError("INTERNAL"), true);
-      ws.close(WS_CLOSE.INTERNAL, "internal error");
+      shut(ws, WS_CLOSE.INTERNAL, "internal error");
       const { rid, uid } = attachmentOf(ws);
       const bid = this.store.meta().boardId ?? undefined;
       this.log.error("board message failed", { reqId: rid, bid, uid, err });
@@ -256,7 +257,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     const sockets = liveSockets(this.ctx, `u:${uid}`);
     for (const ws of sockets) {
       sendError(ws, new QjError("REVOKED"), true);
-      ws.close(WS_CLOSE.UNAUTHORIZED, "revoked");
+      shut(ws, WS_CLOSE.UNAUTHORIZED, "revoked");
     }
     const closed = sockets.length;
     const { boardId, workspaceId } = this.store.meta();
@@ -363,7 +364,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     const { sub: uid, cid, role, anon, mode, lim } = claims;
     const replaced = replaceable(this.ctx, cid, uid);
     if (canEdit(role)) this.assertEditorSlot(lim.editors, replaced);
-    for (const old of replaced) old.close(1000, "replaced");
+    for (const old of replaced) shut(old, 1000, "replaced");
 
     const { 0: client, 1: server } = new WebSocketPair();
     const tags = [`u:${uid}`, `r:${role}`, `c:${cid}`];

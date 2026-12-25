@@ -2,8 +2,11 @@ import { runInDurableObject } from "cloudflare:test";
 import { frame } from "@quincejam/protocol/frames";
 import { uuidv7 } from "uuidv7";
 import { expect, it } from "vitest";
+import type { BoardRoom } from "../src/board/room";
+import { newBucket } from "../src/ws/bucket";
+import { attachmentOf } from "../src/ws/sockets";
 import { edit, newDoc, textOf } from "./helpers/loro";
-import { alarmIn, boardDo, open, sqlAll } from "./helpers/room";
+import { alarmIn, boardDo, open, sqlAll, ticket } from "./helpers/room";
 
 it("relays Loro updates between two clients in both directions and arms a 2 s flush", async () => {
   const id = uuidv7();
@@ -152,4 +155,51 @@ it("an internal failure sends a fatal INTERNAL and closes with 1011", async () =
   a.send(frame.update(edit(newDoc(1), "x")));
   expect(await a.next("error")).toMatchObject({ fatal: true, error: { code: "INTERNAL" } });
   expect((await a.waitClosed()).code).toBe(1011);
+});
+
+it("ignores messages after each of its own closes, while the client has not answered", async () => {
+  const update = () => frame.update(edit(newDoc(1), "x")).slice().buffer;
+  const closes: Record<string, (room: BoardRoom, ws: WebSocket, id: string) => Promise<unknown>> = {
+    "1008": async (room, ws) => {
+      const presence = frame.presence("own", 1).slice().buffer;
+      for (let i = 0; i < 400; i++) await room.webSocketMessage(ws, presence);
+      // A refilled bucket must not let the client back in.
+      ws.serializeAttachment({ ...attachmentOf(ws), bucket: newBucket(Date.now()) });
+    },
+    "1009": (room, ws) => room.webSocketMessage(ws, new ArrayBuffer(1_048_577)),
+    "1011": async (room, ws) => {
+      if (!room.engine) throw new Error("the engine is not loaded");
+      const { engine } = room;
+      const ingest = engine.ingest;
+      engine.ingest = () => {
+        throw new Error("boom");
+      };
+      await room.webSocketMessage(ws, update());
+      engine.ingest = ingest;
+    },
+    replaced: async (room, ws, id) => {
+      const { uid: sub, cid } = attachmentOf(ws);
+      const token = await ticket(id, { sub, cid });
+      const res = await room.fetch(
+        new Request(`http://rt.test/v1/boards/${id}/ws?ticket=${token}`, {
+          headers: { Upgrade: "websocket" },
+        }),
+      );
+      expect(res.status).toBe(101);
+    },
+  };
+  for (const [name, close] of Object.entries(closes)) {
+    const id = uuidv7();
+    await open(id);
+    const watcher = await open(id, { role: "viewer" });
+    await runInDurableObject(boardDo(id), async (room, state) => {
+      const [ws] = state.getWebSockets("cap:edit");
+      if (!ws) throw new Error("The editor has no socket");
+      await close(room, ws, id);
+      expect(ws.readyState, name).toBe(WebSocket.READY_STATE_CLOSING);
+      await room.webSocketMessage(ws, update());
+      expect(room.pending, name).toMatchObject({ bytes: 0, dirty: false });
+    });
+    await watcher.none("update");
+  }
 });

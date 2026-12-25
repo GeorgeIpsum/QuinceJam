@@ -49,22 +49,36 @@ it("revoke closes every socket of the user with 4401 and records an audit event"
   expect(events.filter((e) => e.type === "audit.record")).toHaveLength(1);
 });
 
-it("ignores what a revoked client still sends, but not the last edit before a client's own close", async () => {
+it("ignores what a revoked client sends, before and after it answers the close", async () => {
   const id = uuidv7();
   const uid = uuidv7();
-  const [revoked, leaving] = [await open(id, { sub: uid }), await open(id)];
+  const revoked = await open(id, { sub: uid });
   const watcher = await open(id, { role: "viewer" });
-  const late = frame.update(edit(newDoc(1), "late"));
   await runInDurableObject(boardDo(id), async (instance, state) => {
     const [ws] = state.getWebSockets(`u:${uid}`);
     if (!ws) throw new Error("The user has no socket");
-    await instance.revoke(uid);
-    // The runtime delivers such messages until the client answers the close.
-    await instance.webSocketMessage(ws, late.slice().buffer);
+    const send = (bytes: Uint8Array) => instance.webSocketMessage(ws, bytes.slice().buffer);
+    // No await between the close and the messages: the client has not answered yet.
+    const revoking = instance.revoke(uid);
+    expect(ws.readyState).toBe(WebSocket.READY_STATE_CLOSING);
+    const early = [
+      send(frame.update(edit(newDoc(1), "early"))),
+      send(frame.presence("c", { x: 1 })),
+    ];
+    expect(ws.readyState).toBe(WebSocket.READY_STATE_CLOSING);
+    await Promise.all([revoking, ...early]);
+    await send(frame.update(edit(newDoc(2), "late")));
+    expect(instance.pending).toMatchObject({ bytes: 0, dirty: false });
   });
   expect((await revoked.waitClosed()).code).toBe(4401);
   await watcher.none("update");
-  leaving.send(frame.update(edit(newDoc(2), "bye")));
+  await watcher.none("presence");
+});
+
+it("keeps the last edit a client sends before its own close", async () => {
+  const id = uuidv7();
+  const [leaving, watcher] = [await open(id), await open(id, { role: "viewer" })];
+  leaving.send(frame.update(edit(newDoc(1), "bye")));
   leaving.close();
   expect(textOf([(await watcher.next("update")).bytes])).toBe("bye");
 });

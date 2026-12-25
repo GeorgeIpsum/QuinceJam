@@ -14,6 +14,8 @@ export interface SocketAttachment {
   bucket: Bucket;
   /** The request id of the upgrade. */
   rid: string;
+  /** Set once the server has closed the socket: nothing it still delivers counts. */
+  shut?: true;
 }
 
 export function attachmentOf<T = SocketAttachment>(ws: WebSocket): T {
@@ -77,18 +79,27 @@ export function sendError(ws: WebSocket, e: unknown, fatal = false): void {
 }
 
 /**
+ * Closes a socket from the server's side. Every such close goes through here: messages keep arriving
+ * until the client answers, which it may never do, and the mark makes `admit` drop them. A close by
+ * the client leaves no mark, so what it sent before that still counts.
+ */
+export function shut(ws: WebSocket, code: number, reason: string): void {
+  ws.serializeAttachment({ ...attachmentOf<object>(ws), shut: true });
+  ws.close(code, reason);
+}
+
+/**
  * Applies the per-socket limits to an incoming message. Returns the bytes of a binary message to
  * handle, or null when the message is finished with: the socket was closed or got its error.
  */
 export function admit(ws: WebSocket, message: string | ArrayBuffer): ArrayBuffer | null {
-  // Messages still arrive after the server closed a socket, until the client answers. CLOSING means
-  // that the client itself is leaving: what it sent before that still counts.
-  if (ws.readyState === WebSocket.READY_STATE_CLOSED) return null;
-  const attachment = attachmentOf<{ bucket: Bucket }>(ws);
+  const attachment = attachmentOf<Pick<SocketAttachment, "bucket" | "shut">>(ws);
+  // Not readyState: that is CLOSING both after a close by the server and after one by the client.
+  if (attachment.shut) return null;
   const { ok, bucket } = takeToken(attachment.bucket, Date.now());
   ws.serializeAttachment({ ...attachment, bucket });
   if (!ok) {
-    ws.close(WS_CLOSE.RATE, "rate limit");
+    shut(ws, WS_CLOSE.RATE, "rate limit");
     return null;
   }
   if (typeof message === "string") {
@@ -96,7 +107,7 @@ export function admit(ws: WebSocket, message: string | ArrayBuffer): ArrayBuffer
     return null;
   }
   if (message.byteLength > MAX_FRAME_BYTES) {
-    ws.close(WS_CLOSE.TOO_LARGE, "frame too large");
+    shut(ws, WS_CLOSE.TOO_LARGE, "frame too large");
     return null;
   }
   return message;
