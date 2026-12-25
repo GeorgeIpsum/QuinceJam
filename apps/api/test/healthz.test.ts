@@ -1,6 +1,9 @@
 import { env, exports } from "cloudflare:workers";
 import type { HealthzBody } from "@quincejam/log";
 import { describe, expect, it } from "vitest";
+// Loads the module graph while the file is collected, so the first request does not pay for it
+// inside its test timeout.
+import "./entry";
 
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
