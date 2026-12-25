@@ -39,6 +39,9 @@ catalogs:
     vitest:
       specifier: 4.1.12
       version: 4.1.12
+    wrangler:
+      specifier: 4.116.0
+      version: 4.116.0
     yaml:
       specifier: 2.9.1
       version: 2.9.1
@@ -72,6 +75,93 @@ importers:
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
+
+  apps/api:
+    dependencies:
+      '@quincejam/log':
+        specifier: workspace:*
+        version: link:../../packages/log
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.28
+    devDependencies:
+      '@cloudflare/vitest-pool-workers':
+        specifier: 'catalog:'
+        version: 0.19.1(@cloudflare/workers-types@5.20260730.1)(@vitest/runner@4.1.12)(@vitest/snapshot@4.1.12)(vitest@4.1.12(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1)))
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20260730.1
+      '@quincejam/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      tsx:
+        specifier: 'catalog:'
+        version: 4.23.16
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1))
+      wrangler:
+        specifier: 'catalog:'
+        version: 4.116.0(@cloudflare/workers-types@5.20260730.1)
+
+  apps/jobs:
+    dependencies:
+      '@quincejam/log':
+        specifier: workspace:*
+        version: link:../../packages/log
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.28
+    devDependencies:
+      '@cloudflare/vitest-pool-workers':
+        specifier: 'catalog:'
+        version: 0.19.1(@cloudflare/workers-types@5.20260730.1)(@vitest/runner@4.1.12)(@vitest/snapshot@4.1.12)(vitest@4.1.12(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1)))
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20260730.1
+      '@quincejam/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1))
+      wrangler:
+        specifier: 'catalog:'
+        version: 4.116.0(@cloudflare/workers-types@5.20260730.1)
+
+  apps/rt:
+    dependencies:
+      '@quincejam/log':
+        specifier: workspace:*
+        version: link:../../packages/log
+      hono:
+        specifier: 'catalog:'
+        version: 4.13.28
+    devDependencies:
+      '@cloudflare/vitest-pool-workers':
+        specifier: 'catalog:'
+        version: 0.19.1(@cloudflare/workers-types@5.20260730.1)(@vitest/runner@4.1.12)(@vitest/snapshot@4.1.12)(vitest@4.1.12(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1)))
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20260730.1
+      '@quincejam/config':
+        specifier: workspace:*
+        version: link:../../packages/config
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.12(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(tsx@4.23.16)(yaml@2.9.1))
+      wrangler:
+        specifier: 'catalog:'
+        version: 4.116.0(@cloudflare/workers-types@5.20260730.1)
 
   packages/config:
     dependencies:
