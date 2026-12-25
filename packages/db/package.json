@@ -13,13 +13,23 @@
   "scripts": {
     "lint": "biome check .",
     "check": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "tsx src/scripts/seed.ts",
+    "db:studio": "drizzle-kit studio"
   },
   "dependencies": {
-    "@quincejam/entitlements": "workspace:*"
+    "@quincejam/entitlements": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "postgres": "catalog:",
+    "uuidv7": "catalog:"
   },
   "devDependencies": {
     "@quincejam/config": "workspace:*",
+    "@types/node": "catalog:",
+    "drizzle-kit": "catalog:",
+    "tsx": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
