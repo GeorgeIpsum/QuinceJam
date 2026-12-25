@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@quincejam/entitlements": "workspace:*",
+    "msgpackr": "catalog:",
     "uuidv7": "catalog:",
     "zod": "catalog:"
   },
