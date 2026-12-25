@@ -12,10 +12,12 @@ import type { AppEnv } from "./app-env";
 import { mcpApp } from "./mcp";
 import { context, notFound, onError, principal, rateLimit, requireAuth } from "./middleware";
 import { registerAcl } from "./routes/acl";
+import { registerAdmin } from "./routes/admin";
 import { registerApiKeys } from "./routes/api-keys";
 import { registerAuth } from "./routes/auth";
 import { registerBoards } from "./routes/boards";
 import { registerHealth } from "./routes/health";
+import { registerInternal } from "./routes/internal";
 import { registerCapabilities, registerMe } from "./routes/meta";
 import { registerShareLinks } from "./routes/share-links";
 import { registerTickets } from "./routes/tickets";
@@ -57,6 +59,7 @@ export function createApp(): Hono<AppEnv> {
   );
   registerHealth(app);
   registerCapabilities(app);
+  registerInternal(app);
   app.use("/auth/*", rateLimit("auth"));
 
   // Routes above this line open no database client and have no `c.var.db` or `c.var.auth`.
@@ -76,6 +79,7 @@ export function createApp(): Hono<AppEnv> {
   registerTurn(app);
   registerApiKeys(app);
   registerWebhooks(app);
+  registerAdmin(app);
 
   return app;
 }
