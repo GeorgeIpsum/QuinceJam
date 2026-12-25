@@ -52,7 +52,7 @@ export function registerWorkspaces(app: Hono<AppEnv>): void {
       ok: { status: 201, schema: WorkspaceSchema },
       errors: [400, 401, 403, 409, 429],
     }),
-    requireAuth(),
+    requireAuth({ scopes: ["workspace:admin"] }),
     validate("json", CreateWorkspaceRequestSchema),
     async (c) => {
       const { name, slug = `${slugify(name, "workspace")}-${randomSuffix()}` } =

@@ -1426,7 +1426,7 @@ All under `/auth`, described in `spec/openapi.json` by Better Auth's `openAPI()`
 | GET | `/v1/capabilities` | public | | `Capabilities` | `capabilitiesGet` | `capabilities_get` |
 | GET | `/v1/me` | user+anon | | `Me` | `meGet` | `whoami` |
 | GET | `/v1/workspaces` | user | | `WorkspaceList` | `workspacesList` | `workspaces_list` |
-| POST | `/v1/workspaces` | user | `CreateWorkspaceRequest` | `Workspace` | `workspacesCreate` | |
+| POST | `/v1/workspaces` | user, scope `workspace:admin` | `CreateWorkspaceRequest` | `Workspace` | `workspacesCreate` | |
 | GET | `/v1/workspaces/:workspaceId` | user | | `Workspace` | `workspacesGet` | |
 | PATCH | `/v1/workspaces/:workspaceId` | admin, scope `workspace:admin` | `UpdateWorkspaceRequest` | `Workspace` | `workspacesUpdate` | |
 | GET | `/v1/workspaces/:workspaceId/members` | user | | `MemberList` | `workspaceMembersList` | |

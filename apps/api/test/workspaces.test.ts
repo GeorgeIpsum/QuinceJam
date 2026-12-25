@@ -1,8 +1,8 @@
-import { makeMember, makeWorkspace } from "@quincejam/db/testing";
+import { makeApiKey, makeMember, makeWorkspace } from "@quincejam/db/testing";
 import { resolveEntitlements } from "@quincejam/entitlements";
 import { setFakeMeter } from "@quincejam/protocol/testing";
 import { beforeEach, expect, it } from "vitest";
-import { api, audits, guest, reset, rl, signIn, testDb } from "./helpers";
+import { api, audits, bearer, guest, reset, rl, signIn, testDb } from "./helpers";
 
 beforeEach(() => reset());
 
@@ -101,6 +101,27 @@ it("creates, reads and updates workspaces", async () => {
     ].sort(),
   );
   expect(audits()).toEqual(["workspace.create", "workspace.update"]);
+});
+
+it("lets an API key create a workspace only with the workspace:admin scope", async () => {
+  const u = await signIn();
+  const owner = { workspaceId: u.workspaceId, userId: u.userId };
+  const limited = await makeApiKey(testDb(), {
+    ...owner,
+    scopes: ["boards:read", "boards:write", "mcp"],
+  });
+  const readOnly = await makeApiKey(testDb(), { ...owner, scopes: ["boards:read"] });
+  for (const { key } of [readOnly, limited]) {
+    const refused = await api.post("/v1/workspaces", { name: "Nope" }, bearer(key));
+    expect([refused.status, refused.json]).toMatchObject([
+      403,
+      { code: "FORBIDDEN", details: { required: ["workspace:admin"] } },
+    ]);
+  }
+  expect((await api.get("/v1/workspaces", u.headers)).json.items).toHaveLength(1);
+  expect(audits()).toEqual([]);
+  const admin = await makeApiKey(testDb(), { ...owner, scopes: ["workspace:admin"] });
+  expect((await api.post("/v1/workspaces", { name: "Yes" }, bearer(admin.key))).status).toBe(201);
 });
 
 it("reports the plan and the resolved entitlements", async () => {
