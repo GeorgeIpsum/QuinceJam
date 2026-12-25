@@ -7,7 +7,16 @@ import { uuidv7 } from "uuidv7";
 import type {} from "vitest";
 import { createDbFromUrl, type Db, type DbOrTx } from "./client";
 import { sha256Hex } from "./hash";
-import { apiKeys, boards, member, shareLinks, user, webhooks, workspace } from "./schema";
+import {
+  apiKeys,
+  boards,
+  member,
+  shareLinks,
+  subscriptions,
+  user,
+  webhooks,
+  workspace,
+} from "./schema";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -92,18 +101,23 @@ export async function makeUser(
   return firstRow(rows);
 }
 
-/** Also inserts the owner's `member` row. `planId` has no effect yet. */
+/** Also inserts the owner's `member` row and, with `planId`, a comped subscription to that plan. */
 export async function makeWorkspace(
   db: DbOrTx,
   input: { ownerId: string; planId?: PlanId } & Partial<typeof workspace.$inferInsert>,
 ): Promise<typeof workspace.$inferSelect> {
-  const { ownerId, planId: _planId, ...overrides } = input;
+  const { ownerId, planId, ...overrides } = input;
   const id = overrides.id ?? uuidv7();
   const rows = await db
     .insert(workspace)
     .values({ name: "Workspace", slug: `ws-${id}`, ...overrides, id })
     .returning();
   await db.insert(member).values({ id: uuidv7(), workspaceId: id, userId: ownerId, role: "owner" });
+  if (planId) {
+    await db
+      .insert(subscriptions)
+      .values({ id: uuidv7(), workspaceId: id, planId, status: "comped" });
+  }
   return firstRow(rows);
 }
 

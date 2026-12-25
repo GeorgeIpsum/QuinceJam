@@ -8,6 +8,13 @@ export {
   verification,
   workspace,
 } from "./schema/auth";
+export {
+  billingCustomers,
+  entitlementOverrides,
+  planFeatures,
+  plans,
+  subscriptions,
+} from "./schema/billing";
 export { boardAcl, boards, boardVersions, shareLinks } from "./schema/boards";
 export {
   aclPrincipalType,

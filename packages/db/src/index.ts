@@ -10,6 +10,7 @@ import {
 } from "./schema";
 
 export * from "./client";
+export { seedPlans } from "./plans";
 export * from "./schema";
 export * as schema from "./schema";
 
