@@ -30,6 +30,12 @@ describe("devcontainer", () => {
     }
     expect(dc.forwardPorts).toEqual([5173, 8787]);
   });
+
+  it("keeps the container's pnpm store out of git and locks every feature", () => {
+    expect(readText(".gitignore").split("\n")).toContain(".pnpm-store/");
+    const lock = readJson(".devcontainer/devcontainer-lock.json");
+    expect(Object.keys(lock.features).sort()).toEqual(Object.keys(dc.features).sort());
+  });
 });
 
 describe("CONTRIBUTING.md", () => {
