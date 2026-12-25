@@ -1,0 +1,15 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: biome
+      glob: "*.{ts,tsx,js,jsx,mjs,cjs,json,jsonc,css}"
+      run: pnpm exec biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    - name: cargo-fmt
+      glob: "*.rs"
+      run: cargo fmt --all --check
+    - name: go-vet
+      glob: "*.go"
+      run: go vet ./go/sdk/... ./go/loadgen/... ./go/mailrelay/...
+    - name: check
+      run: pnpm exec turbo run check --affected

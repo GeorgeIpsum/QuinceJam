@@ -1,0 +1,52 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "sdks/ts"
+  - "tools/*"
+
+catalog:
+  # toolchain
+  turbo: 2.11.17
+  typescript: 5.9.3
+  "@biomejs/biome": 2.6.12
+  lefthook: 2.3.3
+  tsx: 4.23.16
+  "@types/node": 22.20.8
+  wasm-pack: 0.15.2
+  # cloudflare
+  wrangler: 4.116.0
+  miniflare: 4.20260730.0
+  workerd: 1.20260730.1
+  "@cloudflare/workers-types": 5.20260730.1
+  "@cloudflare/vitest-pool-workers": 0.19.1
+  # test
+  vitest: 4.1.12
+  "@playwright/test": 1.66.1
+  # server
+  hono: 4.13.28
+  hono-openapi: 1.7.0
+  zod: 4.6.7
+  better-auth: 1.7.32
+  "@better-auth/passkey": 1.7.32
+  drizzle-orm: 0.45.4
+  drizzle-kit: 0.31.11
+  postgres: 3.4.11
+  jose: 6.3.1
+  uuidv7: 1.2.1
+  msgpackr: 2.1.5
+  loro-crdt: 1.17.1
+  aws4fetch: 1.0.20
+  "@tilli.dev/nudge.js": 0.2.0
+  "@sentry/cloudflare": 11.29.0
+  "@modelcontextprotocol/sdk": 1.32.3
+  "@hono/mcp": 0.4.2
+  yaml: 2.9.1
+  croner: 11.2.1
+  # web and sdk
+  react: 19.3.1
+  react-dom: 19.3.1
+  "@types/react": 19.3.4
+  "@types/react-dom": 19.3.0
+  vite: 8.4.6
+  "@vitejs/plugin-react": 6.4.0
+  "@hey-api/openapi-ts": 0.99.0

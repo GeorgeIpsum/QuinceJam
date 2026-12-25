@@ -1,0 +1,28 @@
+{
+  "name": "@quincejam/config",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json",
+    "./tsconfig.worker.json": "./tsconfig.worker.json",
+    "./tsconfig.web.json": "./tsconfig.web.json",
+    "./biome.json": "./biome.json",
+    "./vitest/node": "./src/vitest/node.ts",
+    "./vitest/workers": "./src/vitest/workers.ts",
+    "./vitest/db": "./src/vitest/db.ts"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@cloudflare/vitest-pool-workers": "catalog:",
+    "vitest": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "yaml": "catalog:"
+  }
+}
