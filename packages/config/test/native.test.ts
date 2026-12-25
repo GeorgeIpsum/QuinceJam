@@ -55,3 +55,20 @@ describe("Cargo workspace", () => {
     expect(readText("crates/qj-cli/Cargo.toml")).toMatch(/\[\[bin\]\]\nname = "qj"/);
   });
 });
+
+describe("Go workspace", () => {
+  it("uses Go 1.25 and the three modules", () => {
+    const work = readText("go.work");
+    expect(work).toMatch(/^go 1\.25(\.0)?$/m); // `go get` rewrites the line to 1.25.0 once a dependency declares it (Plan 06)
+    for (const dir of ["./go/sdk", "./go/loadgen", "./go/mailrelay"]) expect(work).toContain(dir);
+  });
+
+  it.each([["sdk"], ["loadgen"], ["mailrelay"]])(
+    "go/%s is a module under the repository path",
+    (name) => {
+      const mod = readText(`go/${name}/go.mod`);
+      expect(mod).toContain(`module github.com/GeorgeIpsum/QuinceJam/go/${name}\n`);
+      expect(mod).toMatch(/^go 1\.25(\.0)?$/m);
+    },
+  );
+});
