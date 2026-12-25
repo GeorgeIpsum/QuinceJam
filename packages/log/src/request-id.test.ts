@@ -65,6 +65,16 @@ describe("requestId middleware", () => {
     expect(out[1].ms).toBeTypeOf("number");
   });
 
+  it.each([
+    ["/v1/share/s3cret-Token_1", "/v1/share/[redacted]"],
+    ["/v1/share/s3cret-Token_1/more", "/v1/share/[redacted]/more"],
+    ["/v1/boards/b1/share-links/l1", "/v1/boards/b1/share-links/l1"],
+  ])("logs %s as %s", async (path, logged) => {
+    const spy = spyLog();
+    await app().request(path);
+    expect(lines(spy).at(-1)).toMatchObject({ msg: "request", path: logged });
+  });
+
   it("still echoes the header and logs status 500 when the handler throws", async () => {
     const spy = spyLog();
     vi.spyOn(console, "error").mockImplementation(() => {});

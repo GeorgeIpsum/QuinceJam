@@ -18,6 +18,11 @@ export function requestHeaders(reqId: string): Record<string, string> {
   return { [REQUEST_ID_HEADER]: reqId };
 }
 
+/** The path of the URL without the share token of `/v1/share/:token`, which is a credential. */
+function loggedPath(url: string): string {
+  return new URL(url).pathname.replace(/^(\/v1\/share\/)[^/]+/, "$1[redacted]");
+}
+
 /** Hono middleware: sets c.var.reqId and c.var.log, echoes the header on the response, logs one "request" line with ms. */
 export function requestId(
   svc: string,
@@ -34,7 +39,7 @@ export function requestId(
     c.header(REQUEST_ID_HEADER, reqId);
     log.info("request", {
       method: c.req.method,
-      path: new URL(c.req.url).pathname,
+      path: loggedPath(c.req.url),
       status: c.res.status,
       ms: Date.now() - start,
     });
