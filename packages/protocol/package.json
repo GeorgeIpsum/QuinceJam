@@ -20,8 +20,15 @@
     "gen": "pnpm run gen:protocol",
     "gen:protocol": "tsx ../../tools/gen/gen-protocol.ts"
   },
+  "dependencies": {
+    "@quincejam/entitlements": "workspace:*",
+    "uuidv7": "catalog:",
+    "zod": "catalog:"
+  },
   "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
     "@quincejam/config": "workspace:*",
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
