@@ -12,6 +12,13 @@ const refs = (v: unknown, out: string[] = []): string[] => {
   return out;
 };
 
+/** Paths of the objects that forbid unknown keys, nested ones included. */
+const closedObjects = (v: unknown, path = "#"): string[] => {
+  if (typeof v !== "object" || v === null) return [];
+  const here = "additionalProperties" in v && v.additionalProperties === false ? [path] : [];
+  return [...here, ...Object.entries(v).flatMap(([k, x]) => closedObjects(x, `${path}/${k}`))];
+};
+
 describe("json-schema", () => {
   it.each([
     ["frames", ["ErrorFrameBody", "HelloBody", "LeaveBody", "Peer", "PresenceBody", "SignalBody"]],
@@ -43,6 +50,12 @@ describe("json-schema", () => {
       expect(d).not.toHaveProperty("$schema");
     }
   });
+  it.each(["frames", "queue", "webhooks"])(
+    "%s.schema.json lets every object gain keys, as the versioning rule requires",
+    (name) => {
+      expect(closedObjects(schema(name))).toEqual([]);
+    },
+  );
   it("byte fields are marked as msgpack bin", () => {
     expect(schema("frames").$defs.HelloBody.properties.vv).toEqual({
       type: "array",

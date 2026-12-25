@@ -1,7 +1,6 @@
 {
   "$defs": {
     "WebhookPayload": {
-      "additionalProperties": false,
       "properties": {
         "created_at": {
           "format": "date-time",

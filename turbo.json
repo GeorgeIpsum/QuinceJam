@@ -82,6 +82,10 @@
       "persistent": true,
       "dependsOn": ["@quincejam/web#build"]
     },
+    "@quincejam/protocol#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/spec/ws-protocol.md"]
+    },
     "@quincejam/config#test": {
       "inputs": [
         "$TURBO_DEFAULT$",

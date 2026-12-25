@@ -42,6 +42,8 @@ function toDefs(schemas: Record<string, z.ZodType>): Defs {
   for (const [id, schema] of Object.entries(schemas)) registry.add(schema, { id });
   const result = z.toJSONSchema(registry, {
     target: "draft-2020-12",
+    // The output mode closes every object, but a receiver must ignore keys it does not know.
+    io: "input",
     uri: defRef,
     unrepresentable: ({ zodSchema }) =>
       zodSchema._zod.def.type === "custom" ? bytesJsonSchema() : "throw",

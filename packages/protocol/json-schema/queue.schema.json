@@ -1,7 +1,6 @@
 {
   "$defs": {
     "AuditRecordMessage": {
-      "additionalProperties": false,
       "properties": {
         "action": {
           "type": "string"
@@ -85,7 +84,6 @@
       "type": "object"
     },
     "BoardSnapshottedMessage": {
-      "additionalProperties": false,
       "properties": {
         "boardId": {
           "format": "uuid",
@@ -99,7 +97,6 @@
         },
         "frontiers": {
           "items": {
-            "additionalProperties": false,
             "properties": {
               "counter": {
                 "maximum": 9007199254740991,
@@ -174,7 +171,6 @@
       "type": "object"
     },
     "DomainEventMessage": {
-      "additionalProperties": false,
       "properties": {
         "data": {
           "additionalProperties": {},
@@ -251,7 +247,6 @@
       ]
     },
     "HealthPingMessage": {
-      "additionalProperties": false,
       "properties": {
         "id": {
           "format": "uuid",
@@ -284,7 +279,6 @@
       "type": "object"
     },
     "UsageRecordMessage": {
-      "additionalProperties": false,
       "properties": {
         "boardId": {
           "format": "uuid",
@@ -360,7 +354,6 @@
       "type": "object"
     },
     "WebhookDeliverMessage": {
-      "additionalProperties": false,
       "properties": {
         "deliveryId": {
           "format": "uuid",
