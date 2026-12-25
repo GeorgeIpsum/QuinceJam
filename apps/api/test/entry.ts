@@ -1,7 +1,2 @@
-import { DurableObject } from "cloudflare:workers";
-
+export { FakeBoardRoom, FakeSignaling, FakeWorkspaceMeter } from "@quincejam/protocol/testing";
 export { default } from "../src/index";
-
-export class FakeBoardRoom extends DurableObject {}
-export class FakeWorkspaceMeter extends DurableObject {}
-export class FakeSignaling extends DurableObject {}

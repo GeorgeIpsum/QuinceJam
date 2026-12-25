@@ -5,6 +5,8 @@
   "compatibility_date": "2026-07-30",
   "compatibility_flags": ["nodejs_compat"],
   "upload_source_maps": true,
+  // An optional peer of hono-openapi that is not installed; the stub says why it needs an alias.
+  "alias": { "zod-to-json-schema": "./src/lib/absent-zod-to-json-schema.ts" },
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   // Top level is local development. Every deploy names an environment.
   "version_metadata": { "binding": "VERSION" },

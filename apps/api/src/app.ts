@@ -1,0 +1,60 @@
+import { requestId } from "@quincejam/log";
+import {
+  REQUEST_ID_HEADER,
+  SHARE_PASSWORD_HEADER,
+  SHARE_TOKEN_HEADER,
+} from "@quincejam/protocol/constants";
+import { QjError } from "@quincejam/protocol/errors";
+import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
+import type { AppEnv } from "./app-env";
+import { context, notFound, onError } from "./middleware";
+import { registerAuth } from "./routes/auth";
+import { registerHealth } from "./routes/health";
+
+const MAX_BODY_BYTES = 1_048_576; // 1 MiB
+
+/** Every route of the api. Must stay importable under Node: no `cloudflare:` import at module scope. */
+export function createApp(): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.use(requestId("api"));
+  app.onError(onError);
+  app.notFound(notFound);
+  app.use(
+    cors({
+      origin: (origin, c: Context<AppEnv>) => (isTrustedOrigin(origin, c.env) ? origin : null),
+      credentials: true,
+      allowHeaders: [
+        "Content-Type",
+        "Authorization",
+        REQUEST_ID_HEADER,
+        SHARE_TOKEN_HEADER,
+        SHARE_PASSWORD_HEADER,
+      ],
+      exposeHeaders: ["set-auth-token", REQUEST_ID_HEADER],
+      maxAge: 600,
+    }),
+  );
+  app.use(
+    bodyLimit({
+      maxSize: MAX_BODY_BYTES,
+      onError: () => {
+        throw new QjError("PAYLOAD_TOO_LARGE");
+      },
+    }),
+  );
+  registerHealth(app);
+
+  // Routes above this line open no database client and have no `c.var.db` or `c.var.auth`.
+  app.use(context());
+  registerAuth(app);
+
+  return app;
+}
+
+function isTrustedOrigin(origin: string, env: AppEnv["Bindings"]): boolean {
+  const trusted = (env.TRUSTED_ORIGINS ?? "").split(",").map((entry) => entry.trim());
+  return origin !== "" && [env.PUBLIC_WEB_URL, ...trusted].includes(origin);
+}

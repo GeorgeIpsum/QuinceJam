@@ -1,11 +1,12 @@
 import type { CommonVars } from "@quincejam/log";
+import type { EventsMessage, WebhooksMessage } from "@quincejam/protocol/queue";
 
 export interface ApiEnv extends CommonVars {
   HYPERDRIVE: Hyperdrive; // cached config
   HYPERDRIVE_NOCACHE: Hyperdrive; // caching disabled
   BLOBS?: R2Bucket; // absent in self-host (BLOB_DRIVER=s3)
-  EVENTS: Queue<unknown>; // qj-events producer
-  WEBHOOKS: Queue<unknown>; // qj-webhooks producer
+  EVENTS: Queue<EventsMessage>; // qj-events producer
+  WEBHOOKS: Queue<WebhooksMessage>; // qj-webhooks producer
   BOARD_ROOM: DurableObjectNamespace; // class BoardRoom, script_name qj-rt
   WORKSPACE_METER: DurableObjectNamespace; // class WorkspaceMeter, script_name qj-rt
   SIGNALING: DurableObjectNamespace; // class Signaling, script_name qj-rt

@@ -1,13 +1,9 @@
-import { healthz, type Logger, requestId, withSentry } from "@quincejam/log";
-import { Hono } from "hono";
+import { withSentry } from "@quincejam/log";
+import { createApp } from "./app";
 import type { ApiEnv } from "./env";
 
-const app = new Hono<{ Bindings: ApiEnv; Variables: { reqId: string; log: Logger } }>();
-
-app.use(requestId("api"));
-app.get("/healthz", (c) => healthz(c.req.raw, c.env));
-app.notFound((c) => c.json({ code: "NOT_FOUND", message: "Not found" }, 404));
+const app = createApp();
 
 export default withSentry<ApiEnv, ExportedHandler<ApiEnv>>({
-  fetch: app.fetch,
+  fetch: (req, env, ctx) => app.fetch(req, env, ctx),
 });

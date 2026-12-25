@@ -1,0 +1,167 @@
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { resetTestOutbox } from "@quincejam/adapters/testing";
+import { signInTestUser } from "@quincejam/auth/testing";
+import { createDb, type Db, member } from "@quincejam/db";
+import type { EventsMessage, WebhooksMessage } from "@quincejam/protocol/queue";
+import { resetFakes } from "@quincejam/protocol/testing";
+import { eq } from "drizzle-orm";
+import { createApp } from "../src/app";
+import type { ApiEnv } from "../src/env";
+
+export const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Bodies of the queue messages sent since the last `reset()`. */
+export const sent: { events: EventsMessage[]; webhooks: WebhooksMessage[] } = {
+  events: [],
+  webhooks: [],
+};
+
+type Limiter = "auth" | "free" | "pro";
+
+/** Keys each rate limiter was asked about, and the limiters that refuse every request. */
+export const rl: Record<Limiter, string[]> & { deny: Set<Limiter> } = {
+  auth: [],
+  free: [],
+  pro: [],
+  deny: new Set(),
+};
+
+export type Res = {
+  status: number;
+  // biome-ignore lint/suspicious/noExplicitAny: tests read bodies of every shape
+  json: any;
+  text: string;
+  headers: Headers;
+};
+
+/** The bindings of the test Worker, with recording queue producers and rate limiters. */
+export function testEnv(overrides: Partial<ApiEnv> = {}): ApiEnv {
+  return {
+    ...env,
+    EVENTS: recordingQueue(sent.events),
+    WEBHOOKS: recordingQueue(sent.webhooks),
+    RL_AUTH: recordingLimiter("auth"),
+    RL_API_FREE: recordingLimiter("free"),
+    RL_API_PRO: recordingLimiter("pro"),
+    ...overrides,
+  };
+}
+
+function recordingQueue<T>(messages: T[]): Queue<T> {
+  const queue = {
+    async send(message: T) {
+      messages.push(message);
+    },
+    async sendBatch(batch: Iterable<MessageSendRequest<T>>) {
+      for (const { body } of batch) messages.push(body);
+    },
+  };
+  return queue as unknown as Queue<T>;
+}
+
+function recordingLimiter(name: Limiter): RateLimit {
+  return {
+    async limit({ key }) {
+      rl[name].push(key);
+      return { success: !rl.deny.has(name) };
+    },
+  };
+}
+
+/** One request through a fresh app; resolves after the work it deferred has finished. */
+export async function call(
+  method: string,
+  path: string,
+  opts: { body?: unknown; headers?: HeadersInit; env?: Partial<ApiEnv> } = {},
+): Promise<Res> {
+  const headers = new Headers({ "CF-Connecting-IP": "203.0.113.9", "User-Agent": "vitest" });
+  const init: RequestInit = { method, headers };
+  if (opts.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+    init.body = JSON.stringify(opts.body);
+  }
+  for (const [name, value] of new Headers(opts.headers)) headers.set(name, value);
+
+  const ctx = createExecutionContext();
+  const res = await createApp().request(`http://api.test${path}`, init, testEnv(opts.env), ctx);
+  await waitOnExecutionContext(ctx);
+  const text = await res.text();
+  return { status: res.status, json: parseJson(text), text, headers: res.headers };
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const withoutBody =
+  (method: string) =>
+  (path: string, headers?: HeadersInit, env?: Partial<ApiEnv>): Promise<Res> =>
+    call(method, path, { headers, env });
+
+const withBody =
+  (method: string) =>
+  (path: string, body?: unknown, headers?: HeadersInit, env?: Partial<ApiEnv>): Promise<Res> =>
+    call(method, path, { body, headers, env });
+
+export const api = {
+  get: withoutBody("GET"),
+  del: withoutBody("DELETE"),
+  post: withBody("POST"),
+  put: withBody("PUT"),
+  patch: withBody("PATCH"),
+};
+
+/** Signs a new or existing user in; `headers` authenticate the next requests. */
+export async function signIn(email?: string): Promise<{
+  userId: string;
+  workspaceId: string;
+  email: string;
+  headers: Record<string, string>;
+}> {
+  const address = email ?? `user-${crypto.randomUUID()}@example.test`;
+  const { userId, headers } = await signInTestUser(createApp(), testEnv(), { email: address });
+  const [membership] = await testDb()
+    .select({ workspaceId: member.workspaceId })
+    .from(member)
+    .where(eq(member.userId, userId))
+    .orderBy(member.createdAt)
+    .limit(1);
+  if (!membership) throw new Error(`User ${userId} has no workspace`);
+  return {
+    userId,
+    workspaceId: membership.workspaceId,
+    email: address,
+    headers: Object.fromEntries(headers),
+  };
+}
+
+let db: Db | undefined;
+
+/** The test database, over one client per test file. */
+export function testDb(): Db {
+  db ??= createDb(env, "nocache").db;
+  return db;
+}
+
+/** Actions of the audit messages sent since the last `reset()`, oldest first. */
+export function audits(): string[] {
+  return sent.events.flatMap((message) =>
+    message.type === "audit.record" ? [message.action] : [],
+  );
+}
+
+export function reset(): void {
+  sent.events.length = 0;
+  sent.webhooks.length = 0;
+  rl.auth.length = 0;
+  rl.free.length = 0;
+  rl.pro.length = 0;
+  rl.deny.clear();
+  resetFakes();
+  resetTestOutbox();
+}

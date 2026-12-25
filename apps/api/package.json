@@ -11,8 +11,17 @@
     "gen:openapi": "tsx ../../tools/gen/gen-openapi.ts"
   },
   "dependencies": {
+    "@quincejam/adapters": "workspace:*",
+    "@quincejam/auth": "workspace:*",
+    "@quincejam/db": "workspace:*",
+    "@quincejam/entitlements": "workspace:*",
     "@quincejam/log": "workspace:*",
-    "hono": "catalog:"
+    "@quincejam/protocol": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "hono": "catalog:",
+    "hono-openapi": "catalog:",
+    "uuidv7": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "catalog:",
