@@ -9,7 +9,8 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import type { AppEnv } from "./app-env";
-import { context, notFound, onError } from "./middleware";
+import { mcpApp } from "./mcp";
+import { context, notFound, onError, principal, rateLimit, requireAuth } from "./middleware";
 import { registerAuth } from "./routes/auth";
 import { registerHealth } from "./routes/health";
 
@@ -46,10 +47,15 @@ export function createApp(): Hono<AppEnv> {
     }),
   );
   registerHealth(app);
+  app.use("/auth/*", rateLimit("auth"));
 
   // Routes above this line open no database client and have no `c.var.db` or `c.var.auth`.
   app.use(context());
   registerAuth(app);
+
+  for (const path of ["/v1/*", "/mcp/*"]) app.use(path, principal(), rateLimit("api"));
+  app.use("/mcp/*", requireAuth({ scopes: ["mcp"] }));
+  app.route("/mcp", mcpApp);
 
   return app;
 }

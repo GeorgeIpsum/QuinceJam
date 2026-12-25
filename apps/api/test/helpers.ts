@@ -3,11 +3,15 @@ import { env } from "cloudflare:workers";
 import { resetTestOutbox } from "@quincejam/adapters/testing";
 import { signInTestUser } from "@quincejam/auth/testing";
 import { createDb, type Db, member } from "@quincejam/db";
+import { requestId } from "@quincejam/log";
 import type { EventsMessage, WebhooksMessage } from "@quincejam/protocol/queue";
 import { resetFakes } from "@quincejam/protocol/testing";
 import { eq } from "drizzle-orm";
+import { Hono } from "hono";
 import { createApp } from "../src/app";
+import type { AppEnv } from "../src/app-env";
 import type { ApiEnv } from "../src/env";
+import { context, onError, principal } from "../src/middleware";
 
 export const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -69,11 +73,28 @@ function recordingLimiter(name: Limiter): RateLimit {
   };
 }
 
+type CallOptions = { body?: unknown; headers?: HeadersInit; env?: Partial<ApiEnv> };
+
 /** One request through a fresh app; resolves after the work it deferred has finished. */
-export async function call(
+export function call(method: string, path: string, opts?: CallOptions): Promise<Res> {
+  return send(createApp(), method, path, opts);
+}
+
+/** A caller for routes of its own, which run behind `context()` and `principal()`. */
+export function probe(
+  routes: (app: Hono<AppEnv>) => unknown,
+): (path: string, opts?: CallOptions & { method?: string }) => Promise<Res> {
+  const app = new Hono<AppEnv>();
+  app.onError(onError).use(requestId("api"), context(), principal());
+  routes(app);
+  return (path, { method = "GET", ...opts } = {}) => send(app, method, path, opts);
+}
+
+async function send(
+  app: Hono<AppEnv>,
   method: string,
   path: string,
-  opts: { body?: unknown; headers?: HeadersInit; env?: Partial<ApiEnv> } = {},
+  opts: CallOptions = {},
 ): Promise<Res> {
   const headers = new Headers({ "CF-Connecting-IP": "203.0.113.9", "User-Agent": "vitest" });
   const init: RequestInit = { method, headers };
@@ -84,7 +105,7 @@ export async function call(
   for (const [name, value] of new Headers(opts.headers)) headers.set(name, value);
 
   const ctx = createExecutionContext();
-  const res = await createApp().request(`http://api.test${path}`, init, testEnv(opts.env), ctx);
+  const res = await app.request(`http://api.test${path}`, init, testEnv(opts.env), ctx);
   await waitOnExecutionContext(ctx);
   const text = await res.text();
   return { status: res.status, json: parseJson(text), text, headers: res.headers };
@@ -138,6 +159,18 @@ export async function signIn(email?: string): Promise<{
     email: address,
     headers: Object.fromEntries(headers),
   };
+}
+
+/** Bearer headers of a fresh anonymous session. */
+export async function guest(): Promise<Record<string, string>> {
+  const res = await api.post("/auth/sign-in/anonymous", {});
+  const token = res.headers.get("set-auth-token");
+  if (!token) throw new Error(`The anonymous sign-in answered ${res.status}: ${res.text}`);
+  return bearer(token);
+}
+
+export function bearer(token: string): Record<string, string> {
+  return { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 }
 
 let db: Db | undefined;

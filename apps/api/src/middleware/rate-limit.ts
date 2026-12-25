@@ -1,0 +1,79 @@
+import type { Principal } from "@quincejam/auth";
+import { EntitlementExceededError } from "@quincejam/entitlements";
+import { QjError } from "@quincejam/protocol/errors";
+import { workspaceMeterStub } from "@quincejam/protocol/rpc";
+import type { Context, MiddlewareHandler } from "hono";
+import type { AppEnv } from "../app-env";
+import { clientIp } from "../lib/http";
+
+type Tier = "free" | "pro";
+
+const TIER_TTL_MS = 300_000;
+
+/** `api.rpm_tier` by workspace id, per isolate. */
+const tiers = new Map<string, { tier: Tier; expiresAt: number }>();
+
+/**
+ * "auth" limits by IP. "api" limits by API key, user or IP with the budget of the workspace's plan,
+ * and counts the daily quota of API keys. It also works on routes that run before `principal()`.
+ */
+export function rateLimit(tier: "auth" | "api"): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    if (tier === "auth") {
+      await consume(c.env.RL_AUTH, ipKey(c));
+    } else {
+      const principal: Principal | null = c.get("principal") ?? null;
+      const isPro = (await tierOf(c, principal)) === "pro";
+      await consume(isPro ? c.env.RL_API_PRO : c.env.RL_API_FREE, callerKey(c, principal));
+      if (principal?.type === "api_key") await countDailyRequest(c, principal);
+    }
+    await next();
+  };
+}
+
+/** Drops the cached tier of one workspace, in this isolate only. */
+export function forgetTier(workspaceId: string): void {
+  tiers.delete(workspaceId);
+}
+
+async function consume(limiter: RateLimit, key: string): Promise<void> {
+  const { success } = await limiter.limit({ key });
+  if (!success) throw new QjError("RATE_LIMITED", "Too many requests");
+}
+
+function ipKey(c: Context<AppEnv>): string {
+  return `ip:${clientIp(c)}`;
+}
+
+function callerKey(c: Context<AppEnv>, principal: Principal | null): string {
+  if (principal?.apiKeyPrefix) return `k:${principal.apiKeyPrefix}`;
+  if (principal?.userId) return `u:${principal.userId}`;
+  return ipKey(c);
+}
+
+async function tierOf(c: Context<AppEnv>, principal: Principal | null): Promise<Tier> {
+  const workspaceId = principal?.workspaceId;
+  if (!workspaceId) return "free";
+  const cached = tiers.get(workspaceId);
+  if (cached && cached.expiresAt > Date.now()) return cached.tier;
+
+  const entitlements = await workspaceMeterStub(c.env.WORKSPACE_METER, workspaceId).getEntitlements(
+    { workspaceId, userId: principal.userId ?? undefined },
+    { reqId: c.var.reqId },
+  );
+  const tier = entitlements["api.rpm_tier"].value === "pro" ? "pro" : "free";
+  tiers.set(workspaceId, { tier, expiresAt: Date.now() + TIER_TTL_MS });
+  return tier;
+}
+
+async function countDailyRequest(c: Context<AppEnv>, principal: Principal): Promise<void> {
+  const { workspaceId } = principal;
+  if (!workspaceId) return;
+  const feature = "api.requests_per_day";
+  const { ok, used, limit } = await workspaceMeterStub(c.env.WORKSPACE_METER, workspaceId).check(
+    { workspaceId, feature, delta: 1 },
+    { reqId: c.var.reqId },
+  );
+  // A refusal always has a limit; `null` means unlimited.
+  if (!ok) throw new EntitlementExceededError(feature, used, limit ?? 0);
+}

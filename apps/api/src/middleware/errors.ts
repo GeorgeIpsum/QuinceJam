@@ -14,6 +14,8 @@ const HTTP_EXCEPTION_CODES: Partial<Record<number, ErrorCode>> = {
   413: "PAYLOAD_TOO_LARGE",
 };
 
+const RETRY_AFTER_SECONDS = 60; // the period of every rate limit binding
+
 /** Answers every error with the standard body. Unknown errors are logged and stay generic. */
 export function onError(err: Error, c: Context): Response {
   if (err instanceof HTTPException) {
@@ -22,6 +24,8 @@ export function onError(err: Error, c: Context): Response {
   if (!isQjError(err)) {
     const log: Logger | undefined = c.get("log");
     log?.error("unhandled error", { err });
+  } else if (err.code === "RATE_LIMITED") {
+    c.header("Retry-After", String(RETRY_AFTER_SECONDS));
   }
   return respond(c, err);
 }
