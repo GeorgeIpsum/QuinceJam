@@ -19,6 +19,7 @@ import {
 import { BLOB_RETRY_MS, FLUSH_DELAY_MS, SNAPSHOT_CHUNK_BYTES } from "../constants";
 import type { RtEnv } from "../env";
 import { errorResponse, requestIdOf, upgradeRequired } from "../http";
+import { abortObject } from "../internal";
 import type { SyncEngine } from "../sync/engine";
 import { LoroEngineFactory } from "../sync/loro-engine";
 import { authenticate } from "../ticket";
@@ -326,6 +327,11 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
         ws.serializeAttachment({ ...attachmentOf(ws), lim });
       }
     }
+  }
+
+  /** Called by POST /internal/evict only. Aborts the object; storage survives. */
+  evictForTest(): void {
+    abortObject(this.ctx, this.env);
   }
 
   /** Verifies the ticket of a request for this board and loads the document. */

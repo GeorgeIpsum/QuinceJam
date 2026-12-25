@@ -19,6 +19,7 @@ import type {
 } from "@quincejam/protocol/rpc";
 import { ENT_CACHE_TTL_MS, METER_FLUSH_MS } from "../constants";
 import type { RtEnv } from "../env";
+import { abortObject } from "../internal";
 import {
   type CounterRow,
   type EntitlementInputs,
@@ -113,6 +114,11 @@ export class WorkspaceMeter extends DurableObject<RtEnv> implements WorkspaceMet
       entitlementsFetchedAt: cached?.fetchedAt ?? null,
       alarmAt: await this.ctx.storage.getAlarm(),
     };
+  }
+
+  /** Called by POST /internal/evict only. Aborts the object; storage survives. */
+  evictForTest(): void {
+    abortObject(this.ctx, this.env);
   }
 
   override async alarm(): Promise<void> {

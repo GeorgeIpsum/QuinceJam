@@ -7,6 +7,7 @@ import { decodeFrame, FRAME, frame, frameType } from "@quincejam/protocol/frames
 import type { RpcMeta, SignalingInfo, SignalingRpc } from "@quincejam/protocol/rpc";
 import type { RtEnv } from "../env";
 import { errorResponse, requestIdOf, upgradeRequired } from "../http";
+import { abortObject } from "../internal";
 import { authenticate } from "../ticket";
 import { newBucket } from "../ws/bucket";
 import {
@@ -85,6 +86,11 @@ export class Signaling extends DurableObject<RtEnv> implements SignalingRpc {
 
   async close(reason: string, _meta?: RpcMeta): Promise<{ closed: number }> {
     return { closed: this.closeAll(liveSockets(this.ctx), reason) };
+  }
+
+  /** Called by POST /internal/evict only. Aborts the object; storage survives. */
+  evictForTest(): void {
+    abortObject(this.ctx, this.env);
   }
 
   private async acceptSocket(request: Request, roomId: string, rid: string): Promise<Response> {

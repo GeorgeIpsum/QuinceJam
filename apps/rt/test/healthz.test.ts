@@ -12,7 +12,7 @@ describe("qj-rt skeleton", () => {
     const body = await res.json<HealthzBody>();
     expect(body.runtime).toBe("cloudflare");
     expect(body.version).toMatch(/\S/);
-    expect(body.checks).toEqual({ postgres: "skip", blobs: "skip", queue: "skip" });
+    expect(body.checks).toEqual({ postgres: "skip", blobs: "skip", queue: "skip", do: "skip" });
     expect(res.headers.get("X-QJ-Request-Id")).toMatch(UUID_V7);
   });
 
