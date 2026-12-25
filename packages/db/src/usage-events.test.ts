@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { recordUsage, usageEvents } from "./index";
 import { describeTable, useTestDb } from "./test-helpers";
 import { createTestDatabase } from "./testing";
@@ -15,6 +15,11 @@ const partitionOf = async (key: string) =>
       sql`select tableoid::regclass::text as p from usage_events where idempotency_key = ${key}`,
     )
   ).p;
+/** The last instant sure to have a partition: 0006 premakes 4 months, the 4th maybe a day late. */
+const lastStorable = (now: number) => {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 4, 1) - 1;
+};
 const event = (extra: Partial<Parameters<typeof recordUsage>[1]> = {}) =>
   ({
     workspaceId: uuidv7(),
@@ -139,43 +144,81 @@ test("a late event outside the premade range is stored in the default partition 
   expect(await partitionOf(late.idempotencyKey)).toBe("usage_events_default");
 });
 
-test("a far-future event is stored once, blocks maintenance, and can be moved out with its id kept", async () => {
-  const own = await createTestDatabase(); // the event would block maintenance for the other tests
-  try {
-    const held = sql`from only usage_events_default where occurred_at > now()`;
-    const heldCount = async () =>
-      (await own.db.execute<{ n: number }>(sql`select count(*)::int as n ${held}`))[0]?.n;
-    const stored = async () =>
-      (
-        await own.db.execute<{ id: string; p: string }>(
-          sql`select id::text as id, tableoid::regclass::text as p from usage_events`,
-        )
-      ).map(({ id, p }) => ({ id, p }));
-    const future = event({ occurredAt: new Date(Date.now() + 240 * 86_400_000) });
-    expect(await recordUsage(own.db, future)).toEqual({ inserted: true });
-    expect(await recordUsage(own.db, future)).toEqual({ inserted: false });
-    const before = await stored();
-    expect(before).toEqual([{ id: expect.any(String), p: "usage_events_default" }]);
+test("an event past the premade partitions is stored once, at the last instant that has one", async () => {
+  const claimed = new Date(Date.now() + 240 * 86_400_000);
+  const future = event({ occurredAt: claimed, meta: { jti: "j2" } });
+  const before = Date.now();
+  // Raced on purpose: the unique key, not the lookup, is what holds within a month.
+  const results = await Promise.all([1, 2, 3, 4].map(() => recordUsage(db(), future)));
+  expect(results.filter((r) => r.inserted)).toHaveLength(1);
+  expect(await recordUsage(db(), future)).toEqual({ inserted: false });
+  const rows = await db()
+    .select()
+    .from(usageEvents)
+    .where(eq(usageEvents.idempotencyKey, future.idempotencyKey));
+  expect(rows).toHaveLength(1);
+  expect([lastStorable(before), lastStorable(Date.now())]).toContain(rows[0]?.occurredAt.getTime());
+  expect(rows[0]?.meta).toEqual({ jti: "j2", claimedOccurredAt: claimed.toISOString() });
+  expect(await partitionOf(future.idempotencyKey)).toMatch(/^usage_events_p\d{8}$/);
+});
 
-    // A larger premake stands in for the months passing. The call succeeds, but the row stays put.
+test("the last instant with a partition is stored as sent, the next one is moved back to it", async () => {
+  vi.setSystemTime(new Date()); // held still, so the month cannot change between the two calls
+  try {
+    const last = lastStorable(Date.now());
+    const inside = event({ occurredAt: new Date(last) });
+    const outside = event({ occurredAt: new Date(last + 1) });
+    await recordUsage(db(), inside);
+    await recordUsage(db(), outside);
+    const stored = async (key: string) =>
+      (await db().select().from(usageEvents).where(eq(usageEvents.idempotencyKey, key))).map(
+        ({ occurredAt, meta }) => ({ at: occurredAt.getTime(), meta }),
+      );
+    expect(await stored(inside.idempotencyKey)).toEqual([{ at: last, meta: {} }]);
+    expect(await stored(outside.idempotencyKey)).toEqual([
+      { at: last, meta: { claimedOccurredAt: new Date(last + 1).toISOString() } },
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an event past the premade partitions that is retried in a later month is not stored twice", async () => {
+  const future = event({ occurredAt: new Date(Date.now() + 240 * 86_400_000) });
+  expect(await recordUsage(db(), future)).toEqual({ inserted: true });
+  const now = new Date();
+  vi.setSystemTime(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 12));
+  try {
+    expect(await recordUsage(db(), future)).toEqual({ inserted: false });
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(
+    await db()
+      .select({ id: usageEvents.id })
+      .from(usageEvents)
+      .where(eq(usageEvents.idempotencyKey, future.idempotencyKey)),
+  ).toHaveLength(1);
+  expect(await partitionOf(future.idempotencyKey)).toMatch(/^usage_events_p\d{8}$/);
+});
+
+test("an event past the premade partitions does not stop maintenance creating its month", async () => {
+  const own = await createTestDatabase(); // premake is changed below
+  try {
+    const claimed = new Date(Date.now() + 240 * 86_400_000);
+    expect(await recordUsage(own.db, event({ occurredAt: claimed }))).toEqual({ inserted: true });
+    expect(
+      await own.db.execute(sql`select 1 from only usage_events_default where occurred_at > now()`),
+    ).toHaveLength(0);
+
+    // A larger premake stands in for the months passing.
     await own.db.execute(sql`update partman.part_config set premake = 10`);
     await own.db.execute(sql`call partman.run_maintenance_proc()`);
-    expect(await stored()).toEqual(before);
-    expect(await heldCount()).toBe(1);
-
-    // partman.partition_data_proc cannot do this: id is GENERATED ALWAYS, and a new id would make
-    // a reader that tracks the last id count the event twice.
-    await own.db.transaction(async (tx) => {
-      await tx.execute(sql`create temp table held on commit drop as select * ${held}`);
-      await tx.execute(sql`delete ${held}`);
-      await tx.execute(sql`select partman.run_maintenance('public.usage_events')`);
-      await tx.execute(sql`insert into usage_events overriding system value select * from held`);
-    });
-    expect(await stored()).toEqual([
-      { id: before[0]?.id, p: expect.stringMatching(/^usage_events_p\d{8}$/) },
-    ]);
-    expect(await heldCount()).toBe(0);
-    expect(await recordUsage(own.db, future)).toEqual({ inserted: false });
+    const month = `usage_events_p${claimed.toISOString().slice(0, 7).replace("-", "")}01`;
+    expect(
+      await own.db.execute(sql`select 1 from pg_inherits
+        where inhparent = 'public.usage_events'::regclass and inhrelid::regclass::text = ${month}`),
+    ).toHaveLength(1);
   } finally {
     await own.drop();
   }
