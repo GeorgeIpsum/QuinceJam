@@ -1,6 +1,12 @@
-import type { workspace } from "@quincejam/db";
+import type { boardAcl, shareLinks, workspace } from "@quincejam/db";
 import type { Entitlement, PlanId } from "@quincejam/entitlements";
-import type { Board, EntitlementDto, Workspace } from "@quincejam/protocol/dto";
+import type {
+  AclEntry,
+  Board,
+  EntitlementDto,
+  ShareLink,
+  Workspace,
+} from "@quincejam/protocol/dto";
 import type { BoardRow, WorkspaceRole } from "./access";
 
 /** Drops null and undefined keys and turns Dates into ISO strings, for the public JSON. */
@@ -45,6 +51,33 @@ export function toBoard(row: BoardRow): Board {
     archived_at: row.archivedAt?.toISOString(),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
+  });
+}
+
+export function toAclEntry(row: typeof boardAcl.$inferSelect): AclEntry {
+  return {
+    board_id: row.boardId,
+    principal_type: row.principalType,
+    principal_id: row.principalId,
+    role: row.role,
+    granted_by: row.grantedBy,
+    created_at: row.createdAt.toISOString(),
+  };
+}
+
+export function toShareLink(row: typeof shareLinks.$inferSelect): ShareLink {
+  return compact({
+    id: row.id,
+    board_id: row.boardId,
+    role: row.role,
+    has_password: row.passwordHash !== null,
+    allow_anonymous: row.allowAnonymous,
+    expires_at: row.expiresAt?.toISOString(),
+    max_uses: row.maxUses ?? undefined,
+    use_count: row.useCount,
+    revoked_at: row.revokedAt?.toISOString(),
+    created_by: row.createdBy,
+    created_at: row.createdAt.toISOString(),
   });
 }
 

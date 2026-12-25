@@ -14,7 +14,7 @@ import type { Context, Hono } from "hono";
 import { uuidv7 } from "uuidv7";
 import { z } from "zod";
 import type { AppEnv } from "../app-env";
-import { type BoardRow, requireBoard, requireWorkspace } from "../lib/access";
+import { type BoardRow, callerId, requireBoard, requireWorkspace } from "../lib/access";
 import { op } from "../lib/describe";
 import { toBoard } from "../lib/dto";
 import { audit, domainEvent } from "../lib/events";
@@ -260,10 +260,4 @@ function parseCursor(cursor: string): [updatedAt: string, id: string] {
   const { success, data } = CursorPartsSchema.safeParse(decodeCursor(cursor, 2));
   if (!success) throw invalidCursor();
   return data;
-}
-
-function callerId(c: Context<AppEnv>): string {
-  const userId = c.var.principal?.userId;
-  if (!userId) throw new QjError("UNAUTHENTICATED", "Sign in or send an API key");
-  return userId;
 }

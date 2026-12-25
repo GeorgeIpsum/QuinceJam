@@ -6,12 +6,13 @@ import {
   timingSafeEqual,
   verifySharePassword,
 } from "@quincejam/auth";
-import { apiKeys, boards, shareLinks } from "@quincejam/db";
+import { apiKeys } from "@quincejam/db";
 import { SHARE_PASSWORD_HEADER, SHARE_TOKEN_HEADER } from "@quincejam/protocol/constants";
 import { isQjError, QjError } from "@quincejam/protocol/errors";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../app-env";
+import { findShareLink } from "../lib/access";
 import { defer } from "./context";
 import { limitRefusal, limitSharePassword } from "./rate-limit";
 
@@ -109,17 +110,7 @@ async function resolveShareLink(c: Context<AppEnv>): Promise<SharedBoard | null>
   const token = c.req.query("share") || c.req.header(SHARE_TOKEN_HEADER);
   if (!token) return null;
 
-  const [found] = await c.var
-    .db("nocache")
-    .select({ link: shareLinks, workspaceId: boards.workspaceId })
-    .from(shareLinks)
-    .innerJoin(boards, and(eq(boards.id, shareLinks.boardId), isNull(boards.deletedAt)))
-    .where(eq(shareLinks.tokenHash, await sha256Hex(token)));
-  if (!found || !isUsable(found.link)) {
-    throw new QjError("SHARE_LINK_INVALID", "This share link is not valid");
-  }
-
-  const { link, workspaceId } = found;
+  const { link, board } = await findShareLink(c.var.db("nocache"), token);
   if (link.passwordHash !== null) {
     const password = c.req.header(SHARE_PASSWORD_HEADER);
     if (password) await limitSharePassword(c, link.id);
@@ -127,12 +118,10 @@ async function resolveShareLink(c: Context<AppEnv>): Promise<SharedBoard | null>
       throw new QjError("SHARE_LINK_PASSWORD_REQUIRED", "This share link needs its password");
     }
   }
-  return { workspaceId, shareLink: { id: link.id, boardId: link.boardId, role: link.role } };
-}
-
-function isUsable(link: typeof shareLinks.$inferSelect): boolean {
-  const usedUp = link.maxUses !== null && link.useCount >= link.maxUses;
-  return !link.revokedAt && !isPast(link.expiresAt) && !usedUp;
+  return {
+    workspaceId: board.workspaceId,
+    shareLink: { id: link.id, boardId: link.boardId, role: link.role },
+  };
 }
 
 function withShareLink(caller: Principal | null, shared: SharedBoard): Principal {

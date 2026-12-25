@@ -1,5 +1,5 @@
-import type { Principal } from "@quincejam/auth";
-import { boardAcl, boards, type DbOrTx, member } from "@quincejam/db";
+import { type Principal, sha256Hex } from "@quincejam/auth";
+import { boardAcl, boards, type DbOrTx, member, shareLinks } from "@quincejam/db";
 import type { TicketRole } from "@quincejam/protocol/constants";
 import { QjError } from "@quincejam/protocol/errors";
 import { and, eq, isNull, or } from "drizzle-orm";
@@ -123,6 +123,38 @@ export async function requireBoard(
     throw new QjError("FORBIDDEN", `This needs the board role ${min}`);
   }
   return { board, role };
+}
+
+/**
+ * The usable share link with this token, and its board. Unknown, revoked, expired and used up links
+ * and those of a deleted board get the same `SHARE_LINK_INVALID`. Does not check the password.
+ */
+export async function findShareLink(
+  db: DbOrTx,
+  token: string,
+): Promise<{ link: typeof shareLinks.$inferSelect; board: BoardRow }> {
+  const [found] = await db
+    .select({ link: shareLinks, board: boards })
+    .from(shareLinks)
+    .innerJoin(boards, and(eq(boards.id, shareLinks.boardId), isNull(boards.deletedAt)))
+    .where(eq(shareLinks.tokenHash, await sha256Hex(token)));
+  if (!found || !isUsable(found.link)) {
+    throw new QjError("SHARE_LINK_INVALID", "This share link is not valid");
+  }
+  return found;
+}
+
+function isUsable(link: typeof shareLinks.$inferSelect): boolean {
+  const usedUp = link.maxUses !== null && link.useCount >= link.maxUses;
+  const expired = link.expiresAt !== null && link.expiresAt.getTime() <= Date.now();
+  return !link.revokedAt && !expired && !usedUp;
+}
+
+/** The user who makes the request, or who owns its API key. */
+export function callerId(c: Context<AppEnv>): string {
+  const userId = c.var.principal?.userId;
+  if (!userId) throw new QjError("UNAUTHENTICATED", "Sign in or send an API key");
+  return userId;
 }
 
 function currentPrincipal(c: Context<AppEnv>): Principal {

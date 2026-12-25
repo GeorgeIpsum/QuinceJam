@@ -11,10 +11,12 @@ import { cors } from "hono/cors";
 import type { AppEnv } from "./app-env";
 import { mcpApp } from "./mcp";
 import { context, notFound, onError, principal, rateLimit, requireAuth } from "./middleware";
+import { registerAcl } from "./routes/acl";
 import { registerAuth } from "./routes/auth";
 import { registerBoards } from "./routes/boards";
 import { registerHealth } from "./routes/health";
 import { registerCapabilities, registerMe } from "./routes/meta";
+import { registerShareLinks } from "./routes/share-links";
 import { registerWorkspaces } from "./routes/workspaces";
 
 const MAX_BODY_BYTES = 1_048_576; // 1 MiB
@@ -64,6 +66,8 @@ export function createApp(): Hono<AppEnv> {
   registerMe(app);
   registerWorkspaces(app);
   registerBoards(app);
+  registerAcl(app);
+  registerShareLinks(app);
 
   return app;
 }
