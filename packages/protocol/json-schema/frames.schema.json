@@ -1,0 +1,183 @@
+{
+  "$defs": {
+    "ErrorFrameBody": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "current": {
+          "type": "number"
+        },
+        "details": {
+          "additionalProperties": {},
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "fatal": {
+          "type": "boolean"
+        },
+        "feature_key": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "number"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "fatal"
+      ],
+      "type": "object"
+    },
+    "HelloBody": {
+      "additionalProperties": false,
+      "properties": {
+        "cid": {
+          "type": "string"
+        },
+        "codec": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "hosted",
+            "e2e",
+            "ephemeral",
+            "peer"
+          ],
+          "type": "string"
+        },
+        "peers": {
+          "items": {
+            "$ref": "#/$defs/Peer"
+          },
+          "type": "array"
+        },
+        "role": {
+          "enum": [
+            "owner",
+            "editor",
+            "commenter",
+            "viewer"
+          ],
+          "type": "string"
+        },
+        "seq": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "vv": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array",
+          "x-msgpack": "bin"
+        }
+      },
+      "required": [
+        "seq",
+        "vv",
+        "codec",
+        "peers",
+        "cid",
+        "role",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "LeaveBody": {
+      "additionalProperties": false,
+      "properties": {
+        "cid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cid"
+      ],
+      "type": "object"
+    },
+    "Peer": {
+      "additionalProperties": false,
+      "properties": {
+        "anon": {
+          "type": "boolean"
+        },
+        "cid": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "owner",
+            "editor",
+            "commenter",
+            "viewer"
+          ],
+          "type": "string"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cid",
+        "uid",
+        "role",
+        "anon"
+      ],
+      "type": "object"
+    },
+    "PresenceBody": {
+      "additionalProperties": false,
+      "properties": {
+        "cid": {
+          "type": "string"
+        },
+        "data": {}
+      },
+      "required": [
+        "cid",
+        "data"
+      ],
+      "type": "object"
+    },
+    "SignalBody": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {},
+        "from": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "offer",
+            "answer",
+            "ice",
+            "bye"
+          ],
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "data"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://quincejam.com/schemas/frames.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}
