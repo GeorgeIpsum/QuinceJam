@@ -12,6 +12,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
     "@quincejam/config": "workspace:*",
     "typescript": "catalog:",
     "vitest": "catalog:"

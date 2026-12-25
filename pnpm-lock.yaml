@@ -51,6 +51,9 @@ catalogs:
     lefthook:
       specifier: 2.3.3
       version: 2.3.3
+    loro-crdt:
+      specifier: 1.17.1
+      version: 1.17.1
     msgpackr:
       specifier: 2.1.5
       version: 2.1.5
@@ -234,12 +237,42 @@ importers:
 
   apps/rt:
     dependencies:
+      '@quincejam/adapters':
+        specifier: workspace:*
+        version: link:../../packages/adapters
+      '@quincejam/auth':
+        specifier: workspace:*
+        version: link:../../packages/auth
+      '@quincejam/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@quincejam/do-schema':
+        specifier: workspace:*
+        version: link:../../packages/do-schema
+      '@quincejam/entitlements':
+        specifier: workspace:*
+        version: link:../../packages/entitlements
       '@quincejam/log':
         specifier: workspace:*
         version: link:../../packages/log
+      '@quincejam/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 0.45.4(@cloudflare/workers-types@5.20260730.1)(kysely@0.29.10)(postgres@3.4.11)
       hono:
         specifier: 'catalog:'
         version: 4.13.28
+      loro-crdt:
+        specifier: 'catalog:'
+        version: 1.17.1
+      uuidv7:
+        specifier: 'catalog:'
+        version: 1.2.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@cloudflare/vitest-pool-workers':
         specifier: 'catalog:'
@@ -453,6 +486,9 @@ importers:
 
   packages/do-schema:
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: 'catalog:'
+        version: 5.20260730.1
       '@quincejam/config':
         specifier: workspace:*
         version: link:../config
@@ -2390,6 +2426,9 @@ packages:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
 
+  loro-crdt@1.17.1:
+    resolution: {integrity: sha512-83hWRYG6eMMpPezm+yXWlOqCuUsC0BYY1MVCPW9x2zlikgkHhL7GC7Q6JFH+Hjvauyn287Q1MiwTuRW0lUOUag==}
+
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
@@ -3962,6 +4001,8 @@ snapshots:
       lightningcss-linux-x64-musl: 1.33.0
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
+
+  loro-crdt@1.17.1: {}
 
   magic-string@0.30.21:
     dependencies:

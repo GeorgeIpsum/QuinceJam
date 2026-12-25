@@ -1,0 +1,107 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { mintTestTicket } from "@quincejam/auth/testing";
+import type { MintTicketInput } from "@quincejam/auth/ticket";
+import { uuidv7 } from "uuidv7";
+import { expect } from "vitest";
+import type { BoardRoom } from "../../src/board/room";
+import type { WorkspaceMeter } from "../../src/meter/meter";
+import type { Signaling } from "../../src/signaling/signaling";
+import { TestSocket } from "./socket";
+
+export type Who = Partial<Omit<MintTicketInput, "bid">>;
+
+export function boardDo(boardId: string): DurableObjectStub<BoardRoom> {
+  return stubOf<BoardRoom>(env.BOARD_ROOM, boardId);
+}
+
+export function meterDo(workspaceId: string): DurableObjectStub<WorkspaceMeter> {
+  return stubOf<WorkspaceMeter>(env.WORKSPACE_METER, workspaceId);
+}
+
+export function signalDo(roomId: string): DurableObjectStub<Signaling> {
+  return stubOf<Signaling>(env.SIGNALING, roomId);
+}
+
+/** The claims of a hosted editor without limits, unless `who` overrides them. */
+export function claims(bid: string, who: Who = {}): MintTicketInput {
+  return {
+    sub: uuidv7(),
+    wid: uuidv7(),
+    cid: uuidv7(),
+    role: "editor",
+    anon: false,
+    mode: "hosted",
+    lim: { editors: null, bytes: null },
+    ...who,
+    bid,
+  };
+}
+
+export function ticket(bid: string, who?: Who, secret?: string): Promise<string> {
+  return mintTestTicket(claims(bid, who), secret);
+}
+
+/** Sends a WebSocket upgrade straight to the object, without the Worker in front of it. */
+export function upgrade(
+  stub: DurableObjectStub,
+  path: string,
+  ticket: string,
+  rid?: string,
+): Promise<Response> {
+  const query = `ticket=${ticket}${rid === undefined ? "" : `&rid=${rid}`}`;
+  return stub.fetch(`http://rt.test${path}?${query}`, { headers: { Upgrade: "websocket" } });
+}
+
+/** Opens a board socket and leaves its HELLO unread. */
+export async function open(boardId: string, who?: Who, rid?: string): Promise<TestSocket> {
+  const token = await ticket(boardId, who);
+  return accept(await upgrade(boardDo(boardId), `/v1/boards/${boardId}/ws`, token, rid));
+}
+
+/** Opens a signaling socket, in mode "peer" by default, and leaves its HELLO unread. */
+export async function openSignal(roomId: string, who?: Who): Promise<TestSocket> {
+  const token = await ticket(roomId, { mode: "peer", ...who });
+  return accept(await upgrade(signalDo(roomId), `/v1/rooms/${roomId}/signal`, token));
+}
+
+/** Runs a query inside the object; BLOB columns come back as Uint8Array. */
+export function sqlAll<T = Record<string, unknown>>(
+  stub: DurableObjectStub,
+  query: string,
+  ...bindings: unknown[]
+): Promise<T[]> {
+  return runInDurableObject(stub, (_instance, state) =>
+    state.storage.sql
+      .exec(query, ...bindings)
+      .toArray()
+      .map((row) => {
+        const columns = Object.entries(row).map(([name, value]) => [
+          name,
+          value instanceof ArrayBuffer ? new Uint8Array(value) : value,
+        ]);
+        return Object.fromEntries(columns) as T;
+      }),
+  );
+}
+
+/** Milliseconds until the armed alarm, or null. */
+export function alarmIn(stub: DurableObjectStub): Promise<number | null> {
+  return runInDurableObject(stub, async (_instance, state) => {
+    const at = await state.storage.getAlarm();
+    return at === null ? null : at - Date.now();
+  });
+}
+
+function stubOf<T extends Rpc.DurableObjectBranded>(
+  ns: DurableObjectNamespace,
+  name: string,
+): DurableObjectStub<T> {
+  return ns.get(ns.idFromName(name)) as DurableObjectStub<T>;
+}
+
+async function accept(res: Response): Promise<TestSocket> {
+  if (res.status !== 101) expect.fail(`Expected a 101, got ${res.status}: ${await res.text()}`);
+  if (!res.webSocket) throw new Error("The 101 response carries no WebSocket");
+  return new TestSocket(res.webSocket);
+}

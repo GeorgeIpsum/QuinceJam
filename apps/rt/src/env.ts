@@ -1,11 +1,12 @@
 import type { CommonVars } from "@quincejam/log";
+import type { EventsMessage } from "@quincejam/protocol/queue";
 
 export interface RtEnv extends CommonVars {
   BOARD_ROOM: DurableObjectNamespace; // self
   WORKSPACE_METER: DurableObjectNamespace; // self
   SIGNALING: DurableObjectNamespace; // self
   BLOBS?: R2Bucket;
-  EVENTS: Queue<unknown>;
+  EVENTS: Queue<EventsMessage>;
   HYPERDRIVE: Hyperdrive; // WorkspaceMeter only; points at the nocache config (D8)
   BLOB_DRIVER?: "r2" | "s3" | "memory";
   TICKET_SECRET: string;
