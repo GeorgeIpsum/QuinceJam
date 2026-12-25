@@ -1364,6 +1364,14 @@ Expected: FAIL, cannot resolve `../../src/crons/partitions`.
 
 The local test proves the `CALL` works through postgres.js. Whether Hyperdrive forwards a procedure that commits internally can only be seen on staging (Plan 08's smoke). If it refuses, the documented alternative is `SELECT partman.run_maintenance()`; raise it to the owner rather than switching silently, because the spec names the procedure.
 
+Known limit of `runPartitionMaintenance`, observed in Plan 02 on pg_partman 5.5.1 (index 5.2, the `usage_events` column rule):
+
+- A row in `usage_events_default` whose `occurred_at` lies in a month that has no partition yet blocks maintenance silently. Once maintenance reaches that month, pg_partman prints `WARNING: pg_partman maintenance skipped partition set ... default partition "usage_events_default" would be violated by some row`, the `CALL` still succeeds, and no later month is created until the row is moved out. Events are still stored meanwhile, in the default partition. As specified above, this step resolves in that state: it does not detect it.
+- `recordUsage` keeps its own events out of that state by storing an `occurredAt` four or more UTC months ahead at the last millisecond before that month. Nothing else is guarded: a direct SQL insert of a future-dated row into `usage_events` (a script, a backfill, a manual fix) lands in the default partition and blocks maintenance, and the database does not reject it. A clamped event can also land there when maintenance has not run for more than a month.
+- Detection, if this task adds it: `select count(*)::int from only usage_events_default where occurred_at > now()` returned 1 for a blocking row and 0 for a harmless late row from 2024. It stops counting a row once its `occurred_at` has passed, although maintenance stays blocked; comparing with the upper bound of the newest monthly partition avoids that (not run). `partman.check_default()` also counts the harmless late rows.
+- Recovery is manual and must keep the row ids, because the rollup (Task 7) reads by an id watermark. In one transaction, with `usage_events` locked against writers: copy the future rows of `usage_events_default` to a temporary table, delete them, `select partman.run_maintenance('public.usage_events')`, then `insert into usage_events overriding system value select * from` the temporary table. This ran in Plan 02 without concurrent writers (the test removed after commit 2e766e4); the lock was not tried. `partman.partition_data_proc` fails on the `GENERATED ALWAYS` id, and `partition_data_time` with `p_ignored_columns := array['id']` gives the rows new ids.
+- `sweepMeters` (Task 8) selects workspaces by `usage_events.occurred_at > now - 15 min`, so a workspace with a clamped event matches every sweep until that instant has passed, up to four months.
+
 - [ ] **Step 4: Run to verify pass**
 
 Run: `pnpm --filter @quincejam/jobs exec vitest run test/crons`
