@@ -95,7 +95,7 @@ export function registerShareLinks(app: Hono<AppEnv>): void {
           .returning(),
       );
       if (!row) throw new Error("The share link insert returned no row");
-      await audit(c, {
+      audit(c, {
         workspaceId,
         action: "sharelink.create",
         targetType: "share_link",
@@ -128,7 +128,7 @@ export function registerShareLinks(app: Hono<AppEnv>): void {
             .returning({ id: shareLinks.id }),
       );
       if (!row) throw new QjError("NOT_FOUND", "Share link not found");
-      await audit(c, {
+      audit(c, {
         workspaceId,
         action: "sharelink.revoke",
         targetType: "share_link",

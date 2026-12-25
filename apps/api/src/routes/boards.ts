@@ -70,7 +70,7 @@ export function registerBoards(app: Hono<AppEnv>): void {
       const { workspace_id, title, visibility } = c.req.valid("json");
       const { workspaceId } = await requireWorkspace(c, workspace_id, "member");
       const row = await createBoard(c, { workspaceId, title, visibility });
-      await publish(c, row, "board.create", "board.created");
+      publish(c, row, "board.create", "board.created");
       return c.json(toBoard(row), 201);
     },
   );
@@ -114,7 +114,7 @@ export function registerBoards(app: Hono<AppEnv>): void {
         archivedAt: archived === undefined ? undefined : archived ? now : null,
         updatedAt: now,
       });
-      await publish(c, row, "board.update", "board.updated");
+      publish(c, row, "board.update", "board.updated");
       return c.json(toBoard(row));
     },
   );
@@ -134,7 +134,7 @@ export function registerBoards(app: Hono<AppEnv>): void {
       const now = new Date();
       const row = await updateLiveBoard(c, board, { deletedAt: now, updatedAt: now });
       await releaseEntitlement(c, row.workspaceId, QUOTA);
-      await publish(c, row, "board.delete", "board.deleted");
+      publish(c, row, "board.delete", "board.deleted");
       return c.body(null, 204);
     },
   );
@@ -244,13 +244,13 @@ async function updateLiveBoard(
   return row;
 }
 
-async function publish(
+function publish(
   c: Context<AppEnv>,
   row: BoardRow,
   action: string,
   eventType: "board.created" | "board.updated" | "board.deleted",
-): Promise<void> {
+): void {
   const { id, workspaceId } = row;
-  await audit(c, { workspaceId, action, targetType: "board", targetId: id });
-  await domainEvent(c, { workspaceId, eventType, data: { board: toBoard(row) } });
+  audit(c, { workspaceId, action, targetType: "board", targetId: id });
+  domainEvent(c, { workspaceId, eventType, data: { board: toBoard(row) } });
 }

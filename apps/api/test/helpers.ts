@@ -5,9 +5,10 @@ import { signInTestUser } from "@quincejam/auth/testing";
 import { createDb, type Db, member } from "@quincejam/db";
 import { requestId } from "@quincejam/log";
 import type { EventsMessage, WebhooksMessage } from "@quincejam/protocol/queue";
-import { resetFakes } from "@quincejam/protocol/testing";
+import { getFakeCalls, resetFakes } from "@quincejam/protocol/testing";
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
+import { vi } from "vitest";
 import { createApp } from "../src/app";
 import type { AppEnv } from "../src/app-env";
 import type { ApiEnv } from "../src/env";
@@ -179,6 +180,55 @@ let db: Db | undefined;
 export function testDb(): Db {
   db ??= createDb(env, "nocache").db;
   return db;
+}
+
+type LogLine = { lvl: string; msg: string } & Record<string, unknown>;
+
+/** Runs `run` with the log kept off the test output; `errors` are the error lines it wrote. */
+export async function withLogs<T>(run: () => Promise<T>): Promise<{ res: T; errors: LogLine[] }> {
+  const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    const res = await run();
+    const errors = spy.mock.calls.flatMap(([line]) => {
+      const parsed = parseJson(String(line)) as LogLine | undefined;
+      return parsed?.lvl === "error" ? [parsed] : [];
+    });
+    return { res, errors };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+/**
+ * The namespace of a fake Durable Object, except that a call of `method` gets what `answer` returns
+ * for its arguments. Where `answer` returns nothing, the fake answers.
+ */
+export function intercept<Args extends unknown[]>(
+  ns: DurableObjectNamespace,
+  method: string,
+  answer: (...args: Args) => Promise<unknown> | undefined,
+): DurableObjectNamespace {
+  type Stub = Record<string, (...args: unknown[]) => Promise<unknown>>;
+  const stubOf = (id: DurableObjectId): Stub => {
+    const fake = ns.get(id) as unknown as Stub;
+    return new Proxy<Stub>(
+      {},
+      {
+        get:
+          (_target, name: string) =>
+          (...args: unknown[]) =>
+            (name === method ? answer(...(args as Args)) : undefined) ?? fake[name]?.(...args),
+      },
+    );
+  };
+  return { idFromName: (name: string) => ns.idFromName(name), get: stubOf } as never;
+}
+
+/** Deltas of the meter checks since the last `reset()`, oldest first. */
+export function meterDeltas(): number[] {
+  return getFakeCalls()
+    .filter(({ kind, method }) => kind === "meter" && method === "check")
+    .map(({ args }) => (args[0] as { delta: number }).delta);
 }
 
 /** Actions of the audit messages sent since the last `reset()`, oldest first. */

@@ -1739,6 +1739,19 @@ it("check counts to the limit, refuses beyond it, reads with delta 0, releases w
   expect(await counters(ws.id)).toEqual([{ feature_key: "boards.max_per_workspace", period_start: "1970-01-01", qty: 0, dirty: 1 }]);
 });
 
+it("a release goes through while usage is above a lowered limit", async () => {
+  const { db, owner, ws, meter, boards } = await seed();
+  await meter.check({ ...boards, delta: 3 });
+  await db.insert(entitlementOverrides).values({
+    id: uuidv7(), scopeType: "workspace", scopeId: ws.id, featureKey: "boards.max_per_workspace",
+    value: { kind: "limit", value: 1 }, reason: "downgrade", createdBy: owner.id,
+  });
+  await meter.invalidate({ workspaceId: ws.id });
+  expect(await meter.check({ ...boards, delta: -1 })).toEqual({ ok: true, used: 2, limit: 1 });
+  expect(await meter.check({ ...boards, delta: 0 })).toEqual({ ok: true, used: 2, limit: 1 });
+  expect(await meter.check({ ...boards, delta: 1 })).toEqual({ ok: false, used: 2, limit: 1 });
+});
+
 it("daily features use today's UTC key; static caps are not counted; flags answer from their value", async () => {
   const { ws, meter } = await seed();
   const f = (feature: string, delta: number) => meter.check({ workspaceId: ws.id, feature: feature as never, delta });
@@ -1884,7 +1897,7 @@ Expected: FAIL, `Cannot find module '../src/meter/load'`.
 - [ ] **Step 5: Run the test and see it pass**
 
 Run: `pnpm --filter @quincejam/rt exec vitest run test/meter.test.ts`
-Expected: PASS (12 tests).
+Expected: PASS (13 tests).
 
 - [ ] **Step 6: Commit**
 

@@ -1193,8 +1193,8 @@ export type BoardRow = typeof boards.$inferSelect;
 export function boardRole(db: DbOrTx, input: { board: BoardRow; userId: string | null; shareLink?: Principal["shareLink"] }): Promise<TicketRole | null>;
 export function requireBoard(c: Context<AppEnv>, boardId: string, min: TicketRole): Promise<{ board: BoardRow; role: TicketRole }>;
 // lib/events.ts
-export function audit(c: Context<AppEnv>, input: { workspaceId: string; action: string; targetType: string; targetId: string; meta?: Record<string, unknown> }): Promise<void>;
-export function domainEvent(c: Context<AppEnv>, input: { workspaceId: string; eventType: WebhookEventType; data: Record<string, unknown> }): Promise<void>;
+export function audit(c: Context<AppEnv>, input: { workspaceId: string; action: string; targetType: string; targetId: string; meta?: Record<string, unknown> }): void;
+export function domainEvent(c: Context<AppEnv>, input: { workspaceId: string; eventType: WebhookEventType; data: Record<string, unknown> }): void;
 ```
 
 - [ ] **Step 1: Write the failing test**
@@ -1207,7 +1207,7 @@ const send = probe((app) => app
   })
   .post("/flag", requireAuth(), requireEntitlement("sharelinks.password"), (c) => c.json({ ok: true }))
   .post("/audit", requireAuth(), async (c) => {
-    await audit(c, { workspaceId: c.var.principal!.workspaceId!, action: "board.create", targetType: "board", targetId: "b1" });
+    audit(c, { workspaceId: c.var.principal!.workspaceId!, action: "board.create", targetType: "board", targetId: "b1" });
     return c.body(null, 204);
   }));
 const post = (path: string, body: unknown, headers: Record<string, string>) => send(path, { method: "POST", body, headers: { ...headers, "X-QJ-Request-Id": "req-1" } });
@@ -1279,11 +1279,11 @@ Expected: FAIL, `requireEntitlement` is not exported from `../src/middleware`.
 - [ ] **Step 3: Implement**
 
 - `requireEntitlement(key, { delta = 1 })`: resolve the workspace with `requireWorkspace(c, <workspace_id from the JSON body or the query>, "member")`. For a `limit` key whose `FEATURES[key].period` is not `none`: `check({ workspaceId, feature: key, delta, userId }, { reqId })`; not ok throws `EntitlementExceededError(key, used, limit)`; then run the rest of the chain, and when it throws or the response status is 400 or above call `releaseEntitlement` before rethrowing or returning. For every other key: `assertEntitlement(await entitlementsOf(c, workspaceId), key)`. Routes place `validate(...)` before `requireEntitlement`, so an invalid body reserves nothing.
-- `releaseEntitlement`: `check` with `-delta` (default 1). `entitlementsOf`: `getEntitlements({ workspaceId, userId }, { reqId })`.
+- `releaseEntitlement`: `check` with `-delta` (default 1). It never throws, because its callers have already deleted the row or are answering with their own error: a call that fails is tried once more, and a second failure or an `ok: false` answer is logged with `log.error` (final review, finding 1 and 2). `entitlementsOf`: `getEntitlements({ workspaceId, userId }, { reqId })`.
 - `requireWorkspace`: the id is `requested ?? principal.workspaceId`; none is `QjError("BAD_REQUEST", "workspace_id is required")`; an `api_key` principal may only name its own workspace; a caller who is not a member gets `NOT_FOUND`; a member below `min` (rank member 1, admin 2, owner 3) gets `FORBIDDEN`.
 - `boardRole`: the maximum by `ROLE_RANK` of the `board_acl` user entry; for workspace members only, the `board_acl` workspace entry and `editor` when `visibility === "workspace"`; the share link's role when `shareLink.boardId === board.id`. `visibility = "link"` grants nothing by itself.
 - `requireBoard`: load the board by id through `db("nocache")`; missing or `deleted_at` set is `NOT_FOUND`; for an `api_key` principal a board outside the key's workspace is `NOT_FOUND`; no role at all is `NOT_FOUND`; a role below `min` is `FORBIDDEN`.
-- `audit`: `await c.env.EVENTS.send(makeMessage({ type: "audit.record", reqId, workspaceId, actorType, actorId, action, targetType, targetId, ip: clientIp(c), userAgent, meta, createdAt: Date.now() }))`, undefined fields left out; the actor is `user` and `userId`, `api_key` and `apiKeyId`, or `share_link` and `shareLink.id`. `domainEvent` sends the `domain.event` message of index 5.7 the same way.
+- `audit`: `defer(c, c.env.EVENTS.send(makeMessage({ type: "audit.record", reqId, workspaceId, actorType, actorId, action, targetType, targetId, ip: clientIp(c), userAgent, meta, createdAt: Date.now() })))`, undefined fields left out; the actor is `user` and `userId`, `api_key` and `apiKeyId`, or `share_link` and `shareLink.id`. `domainEvent` sends the `domain.event` message of index 5.7 the same way. Both hand the send to `defer()` and catch its failure with `log.error("could not queue an event", ...)`: the caller has committed its row, so a failed send must not answer 500 or give the quota back (final review, finding 1).
 
 - [ ] **Step 4: Run it and see it pass**
 

@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { sha256Hex } from "@quincejam/auth";
 import { boardAcl, shareLinks } from "@quincejam/db";
 import { makeApiKey, makeMember, makeShareLink } from "@quincejam/db/testing";
@@ -6,7 +7,7 @@ import { getFakeCalls, setFakeMeter } from "@quincejam/protocol/testing";
 import { and, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { beforeEach, expect, it, vi } from "vitest";
-import { api, audits, bearer, reset, rl, signIn, testDb } from "./helpers";
+import { api, audits, bearer, intercept, reset, rl, signIn, testDb, withLogs } from "./helpers";
 
 const revoked = () =>
   getFakeCalls()
@@ -43,6 +44,40 @@ it("grants, downgrades and removes ACL entries, revoking live sockets", async ()
   expect((await api.del(`${acl}/user/${mate.userId}`, u.headers)).status).toBe(204);
   expect(revoked()).toEqual([mate.userId, mate.userId]);
   expect((await api.del(`${acl}/user/${mate.userId}`, u.headers)).status).toBe(404);
+  expect(audits().slice(1)).toEqual(["acl.put", "acl.put", "acl.delete"]);
+});
+
+it("answers and audits an ACL change when the room cannot be reached, retrying the revoke once", async () => {
+  const { u, mate, board, acl } = await setup();
+  const entry = { principal_type: "user", principal_id: mate.userId, role: "editor" };
+  expect((await api.put(acl, entry, u.headers)).status).toBe(200);
+  const room = (revoke: (attempt: number) => Promise<unknown> | undefined) => {
+    let attempts = 0;
+    return { BOARD_ROOM: intercept(env.BOARD_ROOM, "revoke", () => revoke(++attempts)) };
+  };
+  const down = () => Promise.reject(new Error("room down"));
+
+  const lowered = await withLogs(() =>
+    api.put(acl, { ...entry, role: "viewer" }, u.headers, room(down)),
+  );
+  expect([lowered.res.status, lowered.res.json.role]).toEqual([200, "viewer"]);
+  expect(lowered.errors).toMatchObject([
+    {
+      msg: "could not revoke board sockets",
+      bid: board.id,
+      userIds: [mate.userId],
+      err: { message: "room down" },
+    },
+  ]);
+
+  const removed = await withLogs(() =>
+    api.del(
+      `${acl}/user/${mate.userId}`,
+      u.headers,
+      room((attempt) => (attempt === 1 ? down() : undefined)),
+    ),
+  );
+  expect([removed.res.status, removed.errors, revoked()]).toEqual([204, [], [mate.userId]]);
   expect(audits().slice(1)).toEqual(["acl.put", "acl.put", "acl.delete"]);
 });
 

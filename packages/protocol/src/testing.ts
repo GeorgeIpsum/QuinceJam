@@ -108,7 +108,8 @@ export class FakeWorkspaceMeter extends DurableObject implements WorkspaceMeterR
     const { limit } = currentEntitlements()[feature];
     const counter = `${workspaceId}:${feature}`;
     const used = counters.get(counter) ?? 0;
-    if (limit !== null && used + delta > limit) return { ok: false, used, limit };
+    // Only an addition can be refused: a release must work above a limit that was lowered.
+    if (limit !== null && delta > 0 && used + delta > limit) return { ok: false, used, limit };
     const next = Math.max(0, used + delta);
     counters.set(counter, next);
     return { ok: true, used: next, limit };

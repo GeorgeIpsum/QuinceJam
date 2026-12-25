@@ -1,12 +1,33 @@
+import { env } from "cloudflare:workers";
 import { boardAcl } from "@quincejam/db";
 import { makeApiKey, makeMember, makeShareLink } from "@quincejam/db/testing";
-import { getFakeCalls, setFakeMeter } from "@quincejam/protocol/testing";
+import { type MeterCheckInput, workspaceMeterStub } from "@quincejam/protocol/rpc";
+import { setFakeMeter } from "@quincejam/protocol/testing";
 import { eq } from "drizzle-orm";
 import { beforeEach, expect, it } from "vitest";
-import { api, audits, bearer, type Res, reset, sent, signIn, testDb, UUID_V7 } from "./helpers";
+import type { ApiEnv } from "../src/env";
+import {
+  api,
+  audits,
+  bearer,
+  intercept,
+  meterDeltas,
+  type Res,
+  reset,
+  sent,
+  signIn,
+  testDb,
+  UUID_V7,
+  withLogs,
+} from "./helpers";
 
-const create = (u: { headers: Record<string, string> }, body: object = { title: "Roadmap Q1" }) =>
-  api.post("/v1/boards", body, u.headers);
+const QUOTA = "boards.max_per_workspace";
+
+const create = (
+  u: { headers: Record<string, string> },
+  body: object = { title: "Roadmap Q1" },
+  bindings?: Partial<ApiEnv>,
+) => api.post("/v1/boards", body, u.headers, bindings);
 const titles = (r: Res) => (r.json.items as { title: string }[]).map((b) => b.title);
 beforeEach(() => reset());
 
@@ -172,11 +193,7 @@ it("updates, archives and deletes by board role, releasing the quota on delete",
   expect((await api.del(path, mate.headers)).status).toBe(403); // editor, not owner
   const gone = await api.del(path, u.headers);
   expect([gone.status, gone.text, (await api.get(path, u.headers)).status]).toEqual([204, "", 404]);
-  expect(
-    getFakeCalls()
-      .filter((c) => c.method === "check")
-      .map((c) => (c.args[0] as { delta: number }).delta),
-  ).toEqual([1, -1]);
+  expect(meterDeltas()).toEqual([1, -1]);
   expect(audits()).toEqual(["board.create", "board.update", "board.update", "board.delete"]);
   expect(sent.events.flatMap((m) => (m.type === "domain.event" ? [m.eventType] : []))).toEqual([
     "board.created",
@@ -184,4 +201,79 @@ it("updates, archives and deletes by board role, releasing the quota on delete",
     "board.updated",
     "board.deleted",
   ]);
+});
+
+it("answers 201 and keeps the unit when the events queue fails after the board is committed", async () => {
+  const u = await signIn();
+  const EVENTS = {
+    async send() {
+      throw new Error("queue down");
+    },
+  } as unknown as Queue<never>;
+  const { res, errors } = await withLogs(() => create(u, { title: "T" }, { EVENTS }));
+  expect([res.status, res.json.title]).toEqual([201, "T"]);
+  expect(meterDeltas()).toEqual([1]);
+  expect((await api.get(`/v1/boards/${res.json.id}`, u.headers)).status).toBe(200);
+  const lost = {
+    msg: "could not queue an event",
+    wid: u.workspaceId,
+    err: { message: "queue down" },
+  };
+  expect(errors).toMatchObject([
+    { ...lost, type: "audit.record", name: "board.create" },
+    { ...lost, type: "domain.event", name: "board.created" },
+  ]);
+});
+
+it("answers 204 when the meter fails after the board is deleted, and logs the unit it could not release", async () => {
+  const u = await signIn();
+  const paths: string[] = [];
+  for (const title of ["a", "b", "c"])
+    paths.push(`/v1/boards/${(await create(u, { title })).json.id}`);
+  const del = (path: string, release: (attempt: number) => Promise<unknown> | undefined) => {
+    let attempts = 0;
+    const WORKSPACE_METER = intercept(env.WORKSPACE_METER, "check", ({ delta }: MeterCheckInput) =>
+      delta < 0 ? release(++attempts) : undefined,
+    );
+    return withLogs(() => api.del(path, u.headers, { WORKSPACE_METER }));
+  };
+  const unit = { wid: u.workspaceId, feature: QUOTA, delta: 1 };
+  const down = () => Promise.reject(new Error("meter down"));
+
+  const failed = await del(paths[0] ?? "", down);
+  expect([failed.res.status, (await api.get(paths[0] ?? "", u.headers)).status]).toEqual([
+    204, 404,
+  ]);
+  expect(failed.errors).toMatchObject([
+    { msg: "could not release an entitlement unit", ...unit, err: { message: "meter down" } },
+  ]);
+  expect(audits().at(-1)).toBe("board.delete");
+
+  // One failure is retried, and the release goes through.
+  const retried = await del(paths[1] ?? "", (attempt) => (attempt === 1 ? down() : undefined));
+  expect([retried.res.status, retried.errors, meterDeltas()]).toEqual([204, [], [1, 1, 1, -1]]);
+
+  const refused = await del(paths[2] ?? "", async () => ({ ok: false, used: 3, limit: 1 }));
+  expect(refused.res.status).toBe(204);
+  expect(refused.errors).toMatchObject([
+    { msg: "the meter refused a release", ...unit, used: 3, limit: 1 },
+  ]);
+});
+
+it("releases a unit on delete while the workspace is above a lowered limit", async () => {
+  const u = await signIn();
+  const paths: string[] = [];
+  for (const title of ["a", "b", "c"])
+    paths.push(`/v1/boards/${(await create(u, { title })).json.id}`);
+  setFakeMeter({ limits: { [QUOTA]: 1 } }); // as after a downgrade
+  const { res, errors } = await withLogs(() => api.del(paths[0] ?? "", u.headers));
+  expect([res.status, errors]).toEqual([204, []]);
+  const meter = workspaceMeterStub(env.WORKSPACE_METER, u.workspaceId);
+  expect(await meter.check({ workspaceId: u.workspaceId, feature: QUOTA, delta: 0 })).toEqual({
+    ok: true,
+    used: 2,
+    limit: 1,
+  });
+  const over = await create(u);
+  expect([over.status, over.json.current, over.json.limit]).toEqual([429, 2, 1]);
 });

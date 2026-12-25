@@ -17,7 +17,8 @@ import { type BoardRow, callerId, ROLE_RANK, requireBoard } from "../lib/access"
 import { op } from "../lib/describe";
 import { toAclEntry } from "../lib/dto";
 import { audit } from "../lib/events";
-import { requireAuth, validate } from "../middleware";
+import { retryOnce } from "../lib/retry";
+import { defer, requireAuth, validate } from "../middleware";
 
 const TAG = "boards";
 
@@ -63,9 +64,9 @@ export function registerAcl(app: Hono<AppEnv>): void {
       const { board } = await requireBoard(c, c.req.valid("param").boardId, "owner");
       const { row, previousRole } = await putEntry(c, board, c.req.valid("json"));
       if (previousRole && ROLE_RANK[row.role] < ROLE_RANK[previousRole]) {
-        await revokeSockets(c, board, { ...row, role: previousRole });
+        revokeSockets(c, board, { ...row, role: previousRole });
       }
-      await auditEntry(c, board, "acl.put", row);
+      auditEntry(c, board, "acl.put", row);
       return c.json(toAclEntry(row));
     },
   );
@@ -84,8 +85,8 @@ export function registerAcl(app: Hono<AppEnv>): void {
       const { boardId, ...target } = c.req.valid("param");
       const { board } = await requireBoard(c, boardId, "owner");
       const row = await deleteEntry(c, board, target);
-      await revokeSockets(c, board, row);
-      await auditEntry(c, board, "acl.delete", row);
+      revokeSockets(c, board, row);
+      auditEntry(c, board, "acl.delete", row);
       return c.body(null, 204);
     },
   );
@@ -180,15 +181,36 @@ function isEntry(board: BoardRow, { principalType, principalId }: AclPrincipal) 
 
 /**
  * Closes the live sockets of everyone who held a role through `before`, an entry that was lowered or
- * removed: their ticket still carries the old role.
+ * removed: their ticket still carries the old role. Runs as deferred work, because the ACL change is
+ * committed and repeating the request would not revoke again. A call that fails twice is logged,
+ * and those sockets keep the old role until they reconnect.
  */
-async function revokeSockets(c: Context<AppEnv>, board: BoardRow, before: AclRow): Promise<void> {
-  const userIds =
-    before.principalType === "user"
-      ? [before.principalId]
-      : await membersRelyingOn(c, board, before.role);
-  const room = boardRoomStub(c.env.BOARD_ROOM, board.id);
-  await Promise.all(userIds.map((userId) => room.revoke(userId, { reqId: c.var.reqId })));
+function revokeSockets(c: Context<AppEnv>, board: BoardRow, before: AclRow): void {
+  const revokeAll = async () => {
+    const userIds =
+      before.principalType === "user"
+        ? [before.principalId]
+        : await membersRelyingOn(c, board, before.role);
+    const results = await Promise.allSettled(
+      userIds.map((userId) =>
+        retryOnce(() =>
+          boardRoomStub(c.env.BOARD_ROOM, board.id).revoke(userId, { reqId: c.var.reqId }),
+        ),
+      ),
+    );
+    const failed = results.flatMap((result, i) =>
+      result.status === "rejected" ? [{ userId: userIds[i], err: result.reason }] : [],
+    );
+    const [first] = failed;
+    if (first) {
+      c.var.log.error("could not revoke board sockets", {
+        bid: board.id,
+        userIds: failed.map(({ userId }) => userId),
+        err: first.err,
+      });
+    }
+  };
+  defer(c, revokeAll());
 }
 
 /** The members whose own entry and the board's visibility give them less than the workspace's `role`. */
@@ -222,8 +244,8 @@ function auditEntry(
   board: BoardRow,
   action: "acl.put" | "acl.delete",
   { principalType, principalId, role }: AclRow,
-): Promise<void> {
-  return audit(c, {
+): void {
+  audit(c, {
     workspaceId: board.workspaceId,
     action,
     targetType: "board",

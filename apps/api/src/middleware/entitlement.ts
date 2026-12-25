@@ -10,6 +10,7 @@ import { type MeterCheckResult, workspaceMeterStub } from "@quincejam/protocol/r
 import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../app-env";
 import { requireWorkspace } from "../lib/access";
+import { retryOnce } from "../lib/retry";
 
 /**
  * Refuses the request when the workspace it names is out of quota or lacks the feature. A counted
@@ -39,19 +40,29 @@ export function requireEntitlement(
       await next();
       failed = c.res.status >= 400;
     } finally {
-      if (failed) await undoReservation(c, workspaceId, key, delta);
+      if (failed) await releaseEntitlement(c, workspaceId, key, delta);
     }
   };
 }
 
-/** Gives back `delta` units of a counted limit. */
+/**
+ * Gives back `delta` units of a counted limit. Never throws: its callers have either deleted the
+ * row already or are answering with an error of their own. A meter call that fails is tried once
+ * more; after that, and when the meter refuses, the unit stays charged and the failure is logged.
+ */
 export async function releaseEntitlement(
   c: Context<AppEnv>,
   workspaceId: string,
   key: FeatureKey,
   delta = 1,
 ): Promise<void> {
-  await checkMeter(c, workspaceId, key, -delta);
+  const unit = { wid: workspaceId, feature: key, delta };
+  try {
+    const { ok, used, limit } = await retryOnce(() => checkMeter(c, workspaceId, key, -delta));
+    if (!ok) c.var.log.error("the meter refused a release", { ...unit, used, limit });
+  } catch (err) {
+    c.var.log.error("could not release an entitlement unit", { ...unit, err });
+  }
 }
 
 export function entitlementsOf(c: Context<AppEnv>, workspaceId: string): Promise<Entitlements> {
@@ -71,20 +82,6 @@ function checkMeter(
     { workspaceId, feature, delta, userId: c.var.principal?.userId ?? undefined },
     { reqId: c.var.reqId },
   );
-}
-
-/** Logs its own failure, so the caller still gets the error that made the request fail. */
-async function undoReservation(
-  c: Context<AppEnv>,
-  workspaceId: string,
-  key: FeatureKey,
-  delta: number,
-): Promise<void> {
-  try {
-    await releaseEntitlement(c, workspaceId, key, delta);
-  } catch (err) {
-    c.var.log.error("could not release a reservation", { workspaceId, feature: key, delta, err });
-  }
 }
 
 /**

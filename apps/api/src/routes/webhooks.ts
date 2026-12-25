@@ -81,7 +81,7 @@ export function registerWebhooks(app: Hono<AppEnv>): void {
             .returning(),
       );
       if (!row) throw new Error("The webhook insert returned no row");
-      await auditWebhook(c, row, "webhook.create");
+      auditWebhook(c, row, "webhook.create");
       return c.json({ ...toWebhook(row), secret } satisfies WebhookCreated, 201);
     },
   );
@@ -119,7 +119,7 @@ export function registerWebhooks(app: Hono<AppEnv>): void {
             .returning(),
       );
       if (!row) throw new QjError("NOT_FOUND", "Webhook not found");
-      await auditWebhook(c, row, "webhook.update");
+      auditWebhook(c, row, "webhook.update");
       return c.json(toWebhook(row));
     },
   );
@@ -140,7 +140,7 @@ export function registerWebhooks(app: Hono<AppEnv>): void {
       // Of two concurrent deletes only one finds the row, so its quota is released once.
       if (!deleted) throw new QjError("NOT_FOUND", "Webhook not found");
       await releaseEntitlement(c, workspaceId, QUOTA);
-      await auditWebhook(c, webhook, "webhook.delete");
+      auditWebhook(c, webhook, "webhook.delete");
       return c.body(null, 204);
     },
   );
@@ -282,7 +282,7 @@ function listDeliveries(
     .limit(limit);
 }
 
-function auditWebhook(c: Context<AppEnv>, row: WebhookRow, action: string): Promise<void> {
+function auditWebhook(c: Context<AppEnv>, row: WebhookRow, action: string): void {
   const { id, workspaceId } = row;
-  return audit(c, { workspaceId, action, targetType: "webhook", targetId: id });
+  audit(c, { workspaceId, action, targetType: "webhook", targetId: id });
 }

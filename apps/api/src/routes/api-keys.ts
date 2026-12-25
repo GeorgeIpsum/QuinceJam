@@ -80,7 +80,7 @@ export function registerApiKeys(app: Hono<AppEnv>): void {
           .returning(),
       );
       if (!row) throw new Error("The API key insert returned no row");
-      await audit(c, {
+      audit(c, {
         workspaceId,
         action: "apikey.create",
         targetType: "api_key",
@@ -108,7 +108,7 @@ export function registerApiKeys(app: Hono<AppEnv>): void {
           .set({ revokedAt: sql`coalesce(${apiKeys.revokedAt}, now())` })
           .where(eq(apiKeys.id, id)),
       );
-      await audit(c, {
+      audit(c, {
         workspaceId,
         action: "apikey.revoke",
         targetType: "api_key",

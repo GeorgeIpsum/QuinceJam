@@ -62,7 +62,7 @@ export function registerWorkspaces(app: Hono<AppEnv>): void {
       const row = await refuseTakenSlug(
         createWorkspace(c.var.db("nocache"), { name, slug, ownerId }),
       );
-      await audit(c, {
+      audit(c, {
         workspaceId: row.id,
         action: "workspace.create",
         targetType: "workspace",
@@ -118,7 +118,7 @@ export function registerWorkspaces(app: Hono<AppEnv>): void {
             .set({ name, slug, logo })
             .where(eq(workspace.id, workspaceId)),
         );
-        await audit(c, {
+        audit(c, {
           workspaceId,
           action: "workspace.update",
           targetType: "workspace",

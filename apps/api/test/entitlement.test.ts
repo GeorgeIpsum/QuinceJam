@@ -19,7 +19,7 @@ const send = probe((app) =>
       c.json({ ok: true }),
     )
     .post("/audit", requireAuth(), async (c) => {
-      await audit(c, {
+      audit(c, {
         workspaceId: c.var.principal?.workspaceId ?? "",
         action: "board.create",
         targetType: "board",

@@ -97,7 +97,7 @@ export function registerAdmin(app: Hono<AppEnv>): void {
         { reqId: c.var.reqId },
       );
       forgetTier(workspaceId);
-      await audit(c, {
+      audit(c, {
         workspaceId,
         action: "meter.invalidate",
         targetType: "workspace",
