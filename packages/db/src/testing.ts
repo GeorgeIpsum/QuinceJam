@@ -1,6 +1,7 @@
 // Other packages import this file inside workerd and type-check it without @types/node, so it has
 // no static import of `node:*` or of the migrator, and reaches Node globals through local types.
 import type { PlanId } from "@quincejam/entitlements";
+import { sql } from "drizzle-orm";
 import postgres from "postgres";
 import { uuidv7 } from "uuidv7";
 // Type-only: loads the module that the declaration below augments.
@@ -81,6 +82,20 @@ async function runAsAdmin(adminUrl: string, statement: string): Promise<void> {
   } finally {
     await admin.end({ timeout: 5 });
   }
+}
+
+/**
+ * Empties every table of schema `public` except the seeded `plans` and `plan_features`, and restarts
+ * identity columns. Partitions are emptied through their parent.
+ */
+export async function truncateAll(db: Db): Promise<void> {
+  const tables = await db.execute<{ name: string }>(sql`
+    select c.relname as name
+    from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
+      and c.relname not in ('plans', 'plan_features')`);
+  const names = tables.map(({ name }) => sql`public.${sql.identifier(name)}`);
+  await db.execute(sql`truncate ${sql.join(names, sql`, `)} restart identity cascade`);
 }
 
 export async function makeUser(
