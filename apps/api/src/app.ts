@@ -17,6 +17,8 @@ import { registerBoards } from "./routes/boards";
 import { registerHealth } from "./routes/health";
 import { registerCapabilities, registerMe } from "./routes/meta";
 import { registerShareLinks } from "./routes/share-links";
+import { registerTickets } from "./routes/tickets";
+import { registerTurn } from "./routes/turn";
 import { registerWorkspaces } from "./routes/workspaces";
 
 const MAX_BODY_BYTES = 1_048_576; // 1 MiB
@@ -68,6 +70,8 @@ export function createApp(): Hono<AppEnv> {
   registerBoards(app);
   registerAcl(app);
   registerShareLinks(app);
+  registerTickets(app);
+  registerTurn(app);
 
   return app;
 }
