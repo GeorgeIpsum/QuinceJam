@@ -8,7 +8,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { externalAuthUrl } from "../src/lib/http";
 import { onError, validate } from "../src/middleware/errors";
-import { api, call, reset, signIn, UUID_V7 } from "./helpers";
+import { api, call, reset, rl, sent, signIn, UUID_V7 } from "./helpers";
 
 beforeEach(() => reset());
 
@@ -23,6 +23,24 @@ it("healthz is shallow by default, deep on request, 503 when a check fails", asy
   ]);
   const broken = await api.get("/healthz?deep=1", {}, { BLOB_DRIVER: "s3", EVENTS: env.EVENTS });
   expect([broken.status, broken.json.checks.blobs]).toEqual([503, "fail"]);
+});
+it("limits the deep health check by IP and leaves the shallow one alone", async () => {
+  expect((await api.get("/healthz")).status).toBe(200);
+  expect((await api.get("/healthz?deep=0")).status).toBe(200);
+  expect(rl.auth).toEqual([]);
+  expect((await api.get("/healthz?deep=1")).status).toBe(200);
+  expect(rl.auth).toEqual(["ip:203.0.113.9"]);
+  expect(sent.events).toMatchObject([{ type: "health.ping" }]);
+
+  rl.deny.add("auth");
+  const denied = await api.get("/healthz?deep=1");
+  expect([denied.status, denied.json, denied.headers.get("Retry-After")]).toEqual([
+    429,
+    { code: "RATE_LIMITED", message: "Too many requests" },
+    "60",
+  ]);
+  expect(sent.events).toHaveLength(1); // the refused request ran no check
+  expect((await api.get("/healthz")).status).toBe(200);
 });
 it("errors use the standard body", async () => {
   const missing = await api.get("/v1/nope");

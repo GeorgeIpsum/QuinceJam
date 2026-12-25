@@ -13818,6 +13818,16 @@
               }
             },
             "description": "OK"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Rate limited or over quota"
           }
         },
         "security": [],

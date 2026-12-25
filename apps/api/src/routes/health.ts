@@ -5,9 +5,10 @@ import { healthz } from "@quincejam/log";
 import { HealthzSchema } from "@quincejam/protocol/dto";
 import { type EventsMessage, makeMessage } from "@quincejam/protocol/queue";
 import { sql } from "drizzle-orm";
-import type { Context, Hono } from "hono";
+import type { Context, Hono, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../app-env";
 import { op } from "../lib/describe";
+import { rateLimit } from "../middleware";
 
 export function registerHealth(app: Hono<AppEnv>): void {
   app.get(
@@ -17,8 +18,9 @@ export function registerHealth(app: Hono<AppEnv>): void {
       tag: "meta",
       public: true,
       ok: { status: 200, schema: HealthzSchema },
-      errors: [],
+      errors: [429],
     }),
+    limitDeep,
     (c) =>
       healthz(c.req.raw, c.env, {
         postgres: check(c, "postgres", () => checkPostgres(c)),
@@ -27,6 +29,14 @@ export function registerHealth(app: Hono<AppEnv>): void {
       }),
   );
 }
+
+/**
+ * The deep check opens a database connection, writes a blob and sends a queue message for anyone
+ * who asks, so it shares the per-IP budget of the auth routes. Reads the query exactly as `healthz`
+ * does: a second parser could disagree about which requests are deep.
+ */
+const limitDeep: MiddlewareHandler<AppEnv> = (c, next) =>
+  new URL(c.req.url).searchParams.get("deep") === "1" ? rateLimit("auth")(c, next) : next();
 
 /** A check that logs why it failed. */
 function check(c: Context<AppEnv>, name: string, run: () => Promise<void>) {
