@@ -93,11 +93,16 @@ export async function boardRole(
   );
 }
 
-/** Loads a board the caller can see and checks their role. A board they cannot see is `NOT_FOUND`. */
+/**
+ * Loads a board the caller can see and checks their role. A board they cannot see is `NOT_FOUND`.
+ * A share link makes its board visible, but its role counts only with `allowShareLink`: a link
+ * gives access to the board's content, not to its settings.
+ */
 export async function requireBoard(
   c: Context<AppEnv>,
   boardId: string,
   min: TicketRole,
+  opts: { allowShareLink?: boolean } = {},
 ): Promise<{ board: BoardRow; role: TicketRole }> {
   const { type, userId, workspaceId, shareLink } = currentPrincipal(c);
   const db = c.var.db("nocache");
@@ -107,9 +112,14 @@ export async function requireBoard(
     .where(and(eq(boards.id, boardId), isNull(boards.deletedAt)));
 
   const isForeign = type === "api_key" && board?.workspaceId !== workspaceId;
-  const role = board && !isForeign ? await boardRole(db, { board, userId, shareLink }) : null;
-  if (!board || !role) throw new QjError("NOT_FOUND", "Board not found");
-  if (ROLE_RANK[role] < ROLE_RANK[min]) {
+  if (!board || isForeign) throw new QjError("NOT_FOUND", "Board not found");
+  const role = await boardRole(db, {
+    board,
+    userId,
+    shareLink: opts.allowShareLink ? shareLink : undefined,
+  });
+  if (!role && shareLink?.boardId !== board.id) throw new QjError("NOT_FOUND", "Board not found");
+  if (!role || ROLE_RANK[role] < ROLE_RANK[min]) {
     throw new QjError("FORBIDDEN", `This needs the board role ${min}`);
   }
   return { board, role };

@@ -87,7 +87,9 @@ export function registerBoards(app: Hono<AppEnv>): void {
     requireAuth({ scopes: ["boards:read"], allowAnonymous: true, allowShareLink: true }),
     validate("param", BoardParamSchema),
     async (c) => {
-      const { board } = await requireBoard(c, c.req.valid("param").boardId, "viewer");
+      const { board } = await requireBoard(c, c.req.valid("param").boardId, "viewer", {
+        allowShareLink: true,
+      });
       return c.json(toBoard(board));
     },
   );

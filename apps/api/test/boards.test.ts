@@ -116,6 +116,51 @@ it("reads by role or share link and hides everything else", async () => {
   expect(await status(`/v1/boards/${other.id}?share=${token}`)).toBe(404);
 });
 
+it("never lets a share link's role change a board", async () => {
+  const [u, mate, stranger] = [await signIn(), await signIn(), await signIn()];
+  await makeMember(testDb(), { workspaceId: u.workspaceId, userId: mate.userId, role: "member" });
+  const board = (await create(u)).json;
+  const path = `/v1/boards/${board.id}`;
+  const link = (role: "editor" | "viewer") =>
+    makeShareLink(testDb(), { boardId: board.id, createdBy: u.userId, role });
+  const [editor, viewer] = [(await link("editor")).token, (await link("viewer")).token];
+  const viaHeader = { ...stranger.headers, "X-QJ-Share-Token": editor };
+  const status = async (res: Promise<Res>) => (await res).status;
+
+  for (const body of [{ title: "x" }, { visibility: "workspace" }, { archived: true }]) {
+    expect(await status(api.patch(`${path}?share=${editor}`, body, stranger.headers))).toBe(403);
+    expect(await status(api.patch(path, body, viaHeader))).toBe(403);
+  }
+  expect(await status(api.patch(path, { title: "x" }, stranger.headers))).toBe(404);
+  expect(await status(api.del(path, viaHeader))).toBe(403);
+
+  // A role of the caller's own counts as it is: the link neither raises nor lowers it.
+  await testDb()
+    .insert(boardAcl)
+    .values([
+      {
+        boardId: board.id,
+        principalType: "user",
+        principalId: stranger.userId,
+        role: "viewer",
+        grantedBy: u.userId,
+      },
+      {
+        boardId: board.id,
+        principalType: "user",
+        principalId: mate.userId,
+        role: "editor",
+        grantedBy: u.userId,
+      },
+    ]);
+  expect(await status(api.patch(path, { visibility: "workspace" }, viaHeader))).toBe(403);
+  expect((await api.get(path, viaHeader)).json).toEqual(board);
+  expect(audits()).toEqual(["board.create"]);
+  expect(await status(api.patch(`${path}?share=${viewer}`, { title: "y" }, mate.headers))).toBe(
+    200,
+  );
+});
+
 it("updates, archives and deletes by board role, releasing the quota on delete", async () => {
   const [u, mate] = [await signIn(), await signIn()];
   await makeMember(testDb(), { workspaceId: u.workspaceId, userId: mate.userId, role: "member" });
