@@ -1,0 +1,28 @@
+{
+  "name": "@quincejam/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./errors": "./src/errors.ts",
+    "./constants": "./src/constants.ts",
+    "./rpc": "./src/rpc.ts",
+    "./queue": "./src/queue.ts",
+    "./webhooks": "./src/webhooks.ts",
+    "./dto": "./src/dto.ts",
+    "./frames": "./src/frames.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "check": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests",
+    "gen": "pnpm run gen:protocol",
+    "gen:protocol": "tsx ../../tools/gen/gen-protocol.ts"
+  },
+  "devDependencies": {
+    "@quincejam/config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

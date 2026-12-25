@@ -1,0 +1,13 @@
+export const DOC_CODEC = "loro-v1";
+export type DocCodec = typeof DOC_CODEC;
+export type TicketRole = "owner" | "editor" | "commenter" | "viewer";
+export type RoomMode = "hosted" | "e2e" | "ephemeral" | "peer";
+export const DOC_SCHEMA_VERSION = 0; // board schema v0; api writes it to boards.doc_schema_version
+export const PROTOCOL_VERSION = 1;
+export const MAX_FRAME_BYTES = 1_048_576; // 1 MiB
+export const FRAMES_PER_SECOND = 120;
+export const REQUEST_ID_HEADER = "X-QJ-Request-Id";
+export const INTERNAL_TOKEN_HEADER = "X-QJ-Internal-Token";
+export const SHARE_TOKEN_HEADER = "X-QJ-Share-Token";
+export const SHARE_PASSWORD_HEADER = "X-QJ-Share-Password";
+export const QUEUE_NAMES = { events: "qj-events", webhooks: "qj-webhooks", dlq: "qj-dlq" } as const;

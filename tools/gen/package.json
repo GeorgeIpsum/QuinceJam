@@ -1,0 +1,15 @@
+{
+  "name": "@quincejam/gen",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "biome check .",
+    "gen": "bash gen-sdks.sh"
+  },
+  "devDependencies": {
+    "@quincejam/config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
