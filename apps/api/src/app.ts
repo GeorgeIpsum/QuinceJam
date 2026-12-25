@@ -12,6 +12,7 @@ import type { AppEnv } from "./app-env";
 import { mcpApp } from "./mcp";
 import { context, notFound, onError, principal, rateLimit, requireAuth } from "./middleware";
 import { registerAuth } from "./routes/auth";
+import { registerBoards } from "./routes/boards";
 import { registerHealth } from "./routes/health";
 import { registerCapabilities, registerMe } from "./routes/meta";
 import { registerWorkspaces } from "./routes/workspaces";
@@ -62,6 +63,7 @@ export function createApp(): Hono<AppEnv> {
 
   registerMe(app);
   registerWorkspaces(app);
+  registerBoards(app);
 
   return app;
 }
