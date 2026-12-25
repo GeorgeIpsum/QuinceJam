@@ -11,6 +11,7 @@ import { cors } from "hono/cors";
 import type { AppEnv } from "./app-env";
 import { mcpApp } from "./mcp";
 import { context, notFound, onError, principal, rateLimit, requireAuth } from "./middleware";
+import { buildOpenApiDocument } from "./openapi";
 import { registerAcl } from "./routes/acl";
 import { registerAdmin } from "./routes/admin";
 import { registerApiKeys } from "./routes/api-keys";
@@ -26,6 +27,9 @@ import { registerWebhooks } from "./routes/webhooks";
 import { registerWorkspaces } from "./routes/workspaces";
 
 const MAX_BODY_BYTES = 1_048_576; // 1 MiB
+
+/** The document per server URL. Never a pending promise: Worker requests must not share one. */
+const openApiDocuments = new Map<string, Record<string, unknown>>();
 
 /** Every route of the api. Must stay importable under Node: no `cloudflare:` import at module scope. */
 export function createApp(): Hono<AppEnv> {
@@ -65,6 +69,16 @@ export function createApp(): Hono<AppEnv> {
   // Routes above this line open no database client and have no `c.var.db` or `c.var.auth`.
   app.use(context());
   registerAuth(app);
+
+  // Without `op()`, so the document does not list its own route.
+  app.get("/openapi.json", async (c) => {
+    const serverUrl = c.env.PUBLIC_API_URL;
+    const document =
+      openApiDocuments.get(serverUrl) ??
+      (await buildOpenApiDocument(app, c.var.auth, { serverUrl }));
+    openApiDocuments.set(serverUrl, document);
+    return c.json(document);
+  });
 
   for (const path of ["/v1/*", "/mcp/*"]) app.use(path, principal(), rateLimit("api"));
   app.use("/mcp/*", requireAuth({ scopes: ["mcp"] }));
