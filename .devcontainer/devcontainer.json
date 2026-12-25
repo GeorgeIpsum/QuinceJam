@@ -1,0 +1,16 @@
+{
+  "name": "quincejam",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22.24.0", "pnpmVersion": "10.34.10" },
+    "ghcr.io/devcontainers/features/rust:1": {
+      "version": "stable",
+      "profile": "minimal",
+      "targets": "wasm32-unknown-unknown"
+    },
+    "ghcr.io/devcontainers/features/go:1": { "version": "1.25" },
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "forwardPorts": [5173, 8787],
+  "postCreateCommand": "rustup toolchain install && cargo install cargo-watch --locked && curl -LsSf https://astral.sh/uv/install.sh | sh && pnpm install --frozen-lockfile"
+}
