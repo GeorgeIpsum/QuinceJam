@@ -134,6 +134,26 @@ it("pins the options the spec fixes", () => {
   ]).toEqual([false, true]);
 });
 
+it("rate limits by CF-Connecting-IP, whatever X-Forwarded-For a client sends", async () => {
+  const limited = createAuth({ ...env, QJ_ENV: "production" }, { db });
+  // Three sign-in requests per 10 s; the limiter counts a request before it reads the body.
+  const from = async (ip: string, forwardedFor: string) =>
+    (
+      await post(
+        limited,
+        "/sign-in/email",
+        {},
+        { "cf-connecting-ip": ip, "x-forwarded-for": forwardedFor },
+      )
+    ).status;
+  const statuses: number[] = [];
+  for (let i = 0; i < 4; i++) statuses.push(await from("203.0.113.70", "198.51.100.1"));
+  expect(statuses).toEqual([400, 400, 400, 429]);
+  expect(await from("203.0.113.70", "198.51.100.2")).toBe(429); // a new header value is no new budget
+  expect(await from("203.0.113.71", "198.51.100.1")).toBe(400); // and cannot use up another client's
+  expect(limited.options.advanced?.ipAddress).toEqual({ ipAddressHeaders: ["cf-connecting-ip"] });
+});
+
 it("hands messenger sends to waitUntil when one is given", async () => {
   const waitUntil = vi.fn((p: Promise<unknown>) => void p);
   const email = fresh("wu");

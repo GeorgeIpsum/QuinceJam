@@ -34,6 +34,9 @@ export function createAuth(
     database: drizzleAdapter(db, { provider: "pg", schema: authSchema, transaction: true }),
     advanced: {
       database: { generateId: () => uuidv7() },
+      // Cloudflare sets this header and replaces a client's own; so does the self-host proxy. The
+      // default, X-Forwarded-For, can be sent by any client and would let one fill a shared bucket.
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       crossSubDomainCookies: crossDomain
         ? { enabled: true, domain: env.COOKIE_DOMAIN }
         : { enabled: false },
