@@ -8,6 +8,7 @@ export {
   verification,
   workspace,
 } from "./schema/auth";
+export { boardAcl, boards, boardVersions, shareLinks } from "./schema/boards";
 export {
   aclPrincipalType,
   appUser,

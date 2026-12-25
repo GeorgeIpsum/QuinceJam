@@ -6,7 +6,8 @@ import { uuidv7 } from "uuidv7";
 // Type-only: loads the module that the declaration below augments.
 import type {} from "vitest";
 import { createDbFromUrl, type Db, type DbOrTx } from "./client";
-import { member, user, workspace } from "./schema";
+import { sha256Hex } from "./hash";
+import { boards, member, shareLinks, user, workspace } from "./schema";
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -115,6 +116,48 @@ export async function makeMember(
     .values({ role: "member", ...input, id: uuidv7() })
     .returning();
   return firstRow(rows);
+}
+
+/** Inserts only the board row, without a `board_acl` row for its creator. */
+export async function makeBoard(
+  db: DbOrTx,
+  input: { workspaceId: string; createdBy: string } & Partial<typeof boards.$inferInsert>,
+): Promise<typeof boards.$inferSelect> {
+  const id = input.id ?? uuidv7();
+  const rows = await db
+    .insert(boards)
+    .values({ title: "Board", slug: `board-${id}`, ...input, id })
+    .returning();
+  return firstRow(rows);
+}
+
+/** Returns the plain token too; the row holds only its hash. */
+export async function makeShareLink(
+  db: DbOrTx,
+  input: {
+    boardId: string;
+    createdBy: string;
+    role?: "editor" | "commenter" | "viewer";
+  } & Partial<typeof shareLinks.$inferInsert>,
+): Promise<{ row: typeof shareLinks.$inferSelect; token: string }> {
+  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const rows = await db
+    .insert(shareLinks)
+    .values({
+      tokenHash: await sha256Hex(token),
+      role: "viewer",
+      ...input,
+      id: input.id ?? uuidv7(),
+    })
+    .returning();
+  return { row: firstRow(rows), token };
+}
+
+function base64url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
 }
 
 function firstRow<T>(rows: T[]): T {
