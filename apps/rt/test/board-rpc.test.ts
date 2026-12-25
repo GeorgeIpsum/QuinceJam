@@ -1,0 +1,198 @@
+import { runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
+import { createDb } from "@quincejam/db";
+import { makeUser, makeWorkspace } from "@quincejam/db/testing";
+import { frame } from "@quincejam/protocol/frames";
+import { boardRoomStub } from "@quincejam/protocol/rpc";
+import { uuidv7 } from "uuidv7";
+import { expect, it } from "vitest";
+import type { SocketAttachment } from "../src/ws/sockets";
+import { edit, newDoc, textOf } from "./helpers/loro";
+import { alarmIn, boardDo, open, settled, ticket } from "./helpers/room";
+import { captureEvents } from "./helpers/spies";
+
+const url = (id: string, leaf: string) => `http://rt.test/v1/boards/${id}/${leaf}`;
+const bearer = async (id: string, who = {}) => ({
+  Authorization: `Bearer ${await ticket(id, who)}`,
+});
+
+it("revoke closes every socket of the user with 4401 and records an audit event", async () => {
+  const id = uuidv7();
+  const [wid, uid] = [uuidv7(), uuidv7()];
+  const events = await captureEvents(boardDo(id));
+  const [a1, a2, b] = [
+    await open(id, { sub: uid, wid }),
+    await open(id, { sub: uid, wid }),
+    await open(id, { wid }),
+  ];
+  const rpc = boardRoomStub(env.BOARD_ROOM, id);
+  expect(await rpc.revoke(uid, { reqId: "rid-9" })).toEqual({ closed: 2 });
+  for (const s of [a1, a2]) {
+    expect(await s.next("error")).toMatchObject({ fatal: true, error: { code: "REVOKED" } });
+    expect((await s.waitClosed()).code).toBe(4401);
+  }
+  expect(b.closed).toBeNull();
+  await b.next("leave");
+  expect(events.filter((e) => e.type === "audit.record")).toEqual([
+    expect.objectContaining({
+      workspaceId: wid,
+      actorType: "system",
+      actorId: "qj-rt",
+      action: "board.revoke",
+      targetType: "board",
+      targetId: id,
+      meta: { uid, closed: 2 },
+      reqId: "rid-9",
+    }),
+  ]);
+  expect(await rpc.revoke(uuidv7())).toEqual({ closed: 0 });
+  expect(events.filter((e) => e.type === "audit.record")).toHaveLength(1);
+});
+
+it("ignores what a revoked client still sends, but not the last edit before a client's own close", async () => {
+  const id = uuidv7();
+  const uid = uuidv7();
+  const [revoked, leaving] = [await open(id, { sub: uid }), await open(id)];
+  const watcher = await open(id, { role: "viewer" });
+  const late = frame.update(edit(newDoc(1), "late"));
+  await runInDurableObject(boardDo(id), async (instance, state) => {
+    const [ws] = state.getWebSockets(`u:${uid}`);
+    if (!ws) throw new Error("The user has no socket");
+    await instance.revoke(uid);
+    // The runtime delivers such messages until the client answers the close.
+    await instance.webSocketMessage(ws, late.slice().buffer);
+  });
+  expect((await revoked.waitClosed()).code).toBe(4401);
+  await watcher.none("update");
+  leaving.send(frame.update(edit(newDoc(2), "bye")));
+  leaving.close();
+  expect(textOf([(await watcher.next("update")).bytes])).toBe("bye");
+});
+
+it("stats describes an untouched room and a live one", async () => {
+  expect(await boardRoomStub(env.BOARD_ROOM, uuidv7()).stats()).toEqual({
+    boardId: null,
+    workspaceId: null,
+    sockets: 0,
+    editors: 0,
+    pendingBytes: 0,
+    sizeBytes: 0,
+    snapshotSeq: 0,
+    snapshotKey: null,
+    updateRows: 0,
+    dbBytes: expect.any(Number),
+    engineLoaded: false,
+  });
+  const id = uuidv7();
+  const wid = uuidv7();
+  const [a, b] = [await open(id, { wid }), await open(id, { wid, role: "viewer" })];
+  const u = edit(newDoc(1), "hello");
+  a.send(frame.update(u));
+  await b.next("update");
+  expect(await boardRoomStub(env.BOARD_ROOM, id).stats()).toEqual({
+    boardId: id,
+    workspaceId: wid,
+    sockets: 2,
+    editors: 1,
+    pendingBytes: u.length,
+    sizeBytes: 0,
+    snapshotSeq: 0,
+    snapshotKey: null,
+    updateRows: 0,
+    dbBytes: expect.any(Number),
+    engineLoaded: true,
+  });
+});
+
+it("exportAt(null) forces a snapshot; frontiers are NOT_IMPLEMENTED; an unknown room is NOT_FOUND", async () => {
+  const id = uuidv7();
+  const [a, b] = [await open(id), await open(id)];
+  a.send(frame.update(edit(newDoc(1), "hello")));
+  await b.next("update");
+  const rpc = boardRoomStub(env.BOARD_ROOM, id);
+  const out = await rpc.exportAt(null);
+  const head = await env.BLOBS?.head(`boards/${id}/snap/1.loro`);
+  expect(out).toEqual({ key: `boards/${id}/snap/1.loro`, seq: 1, sizeBytes: head?.size });
+  expect(await rpc.exportAt(null)).toEqual(out); // nothing new: same seq, same key
+  await expect(settled(rpc.exportAt([{ peer: "1", counter: 0 }]))).rejects.toThrow(
+    /NOT_IMPLEMENTED/,
+  );
+  await expect(settled(boardRoomStub(env.BOARD_ROOM, uuidv7()).exportAt(null))).rejects.toThrow(
+    /NOT_FOUND/,
+  );
+});
+
+it("refreshEntitlements rewrites lim on every socket from the meter", async () => {
+  const client = createDb(env, "nocache");
+  const owner = await makeUser(client.db);
+  const ws = await makeWorkspace(client.db, { ownerId: owner.id }); // free plan
+  await client.close();
+  const id = uuidv7();
+  await open(id, { wid: ws.id, sub: owner.id, lim: { editors: 1, bytes: 100 } });
+  await boardRoomStub(env.BOARD_ROOM, id).refreshEntitlements();
+  await runInDurableObject(boardDo(id), (_i, state) => {
+    const att = state.getWebSockets()[0]?.deserializeAttachment() as SocketAttachment;
+    expect(att.lim).toEqual({ editors: 5, bytes: 10_485_760 });
+    expect(att).toMatchObject({ uid: owner.id, role: "editor" });
+    expect(att.bucket.t).toBeGreaterThan(0);
+  });
+  await boardRoomStub(env.BOARD_ROOM, uuidv7()).refreshEntitlements(); // no identity: a no-op
+});
+
+it("GET snapshot returns the current document for any role", async () => {
+  const id = uuidv7();
+  const [a, b] = [await open(id), await open(id)];
+  a.send(frame.update(edit(newDoc(1), "hello")));
+  await b.next("update");
+  const res = await boardDo(id).fetch(url(id, "snapshot"), {
+    headers: await bearer(id, { role: "viewer" }),
+  });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+  expect(textOf([new Uint8Array(await res.arrayBuffer())])).toBe("hello");
+  expect(
+    (
+      await boardDo(id).fetch(
+        `${url(id, "snapshot")}?ticket=${await ticket(id, { role: "commenter" })}`,
+      )
+    ).status,
+  ).toBe(200);
+  expect((await boardDo(id).fetch(url(id, "snapshot"))).status).toBe(401);
+  const foreign = await bearer(id, { wid: uuidv7() });
+  expect((await boardDo(id).fetch(url(id, "snapshot"), { headers: foreign })).status).toBe(401);
+});
+
+it("POST updates ingests, fans out, schedules a flush, and maps every rejection", async () => {
+  const id = uuidv7();
+  const watcher = await open(id, { role: "viewer" });
+  const u = edit(newDoc(1), "hello");
+  const post = async (body: Uint8Array, who = {}) =>
+    boardDo(id).fetch(url(id, "updates"), { method: "POST", headers: await bearer(id, who), body });
+  const ok = await post(u);
+  expect(ok.status).toBe(202);
+  expect(await ok.json()).toEqual({ accepted: true });
+  expect(textOf([(await watcher.next("update")).bytes])).toBe("hello");
+  expect(await alarmIn(boardDo(id))).not.toBeNull();
+  const cases: [Response, number, string][] = [
+    [await post(u, { role: "viewer" }), 403, "READ_ONLY"],
+    [await post(Uint8Array.of(1, 2, 3)), 400, "BAD_UPDATE"],
+    [await post(new Uint8Array(1_048_577)), 413, "PAYLOAD_TOO_LARGE"],
+    [
+      await post(edit(newDoc(2), "x".repeat(50)), { lim: { editors: null, bytes: 10 } }),
+      429,
+      "ENTITLEMENT_EXCEEDED",
+    ],
+  ];
+  for (const [res, status, code] of cases) {
+    expect(res.status).toBe(status);
+    expect(((await res.json()) as { code: string }).code).toBe(code);
+  }
+  expect(
+    await (
+      await post(edit(newDoc(3), "y".repeat(50)), { lim: { editors: null, bytes: 10 } })
+    ).json(),
+  ).toMatchObject({ feature_key: "board.max_bytes", limit: 10 });
+  expect((await boardDo(id).fetch(url(id, "nope"), { headers: await bearer(id) })).status).toBe(
+    404,
+  );
+});

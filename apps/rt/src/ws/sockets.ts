@@ -81,6 +81,9 @@ export function sendError(ws: WebSocket, e: unknown, fatal = false): void {
  * handle, or null when the message is finished with: the socket was closed or got its error.
  */
 export function admit(ws: WebSocket, message: string | ArrayBuffer): ArrayBuffer | null {
+  // Messages still arrive after the server closed a socket, until the client answers. CLOSING means
+  // that the client itself is leaving: what it sent before that still counts.
+  if (ws.readyState === WebSocket.READY_STATE_CLOSED) return null;
   const attachment = attachmentOf<{ bucket: Bucket }>(ws);
   const { ok, bucket } = takeToken(attachment.bucket, Date.now());
   ws.serializeAttachment({ ...attachment, bucket });

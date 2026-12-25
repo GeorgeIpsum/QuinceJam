@@ -8,7 +8,7 @@ import { uuidv7 } from "uuidv7";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadEntitlementInputs } from "../src/meter/load";
 import { periodStart } from "../src/meter/period";
-import { alarmIn, meterDo, sqlAll } from "./helpers/room";
+import { alarmIn, meterDo, settled, sqlAll } from "./helpers/room";
 
 const clients: { close(): Promise<void> }[] = [];
 afterEach(async () => {
@@ -27,11 +27,6 @@ async function seed(planId?: "free" | "pro" | "team") {
   const boards = { workspaceId: ws.id, feature: "boards.max_per_workspace" as const };
   return { db, owner, ws, meter, boards };
 }
-/**
- * A native promise for the call. An RpcPromise is a proxy: `expect` reads properties of it, and each
- * of those becomes a promise of its own that rejects unhandled when the call fails.
- */
-const settled = async <T>(call: Promise<T>): Promise<T> => call;
 const counters = (wid: string) =>
   sqlAll(
     meterDo(wid),

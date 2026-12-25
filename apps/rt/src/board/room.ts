@@ -3,13 +3,19 @@ import { type Blobs, getBlobs } from "@quincejam/adapters";
 import { canEdit, type TicketClaims, type TicketLimits } from "@quincejam/auth/ticket";
 import { blobKeys, parseBoardSnapshotKey } from "@quincejam/db/keys";
 import { migrateBoardRoom } from "@quincejam/do-schema";
-import { EntitlementExceededError } from "@quincejam/entitlements";
+import { EntitlementExceededError, ticketLimits } from "@quincejam/entitlements";
 import { createLogger, metric } from "@quincejam/log";
-import { DOC_CODEC, type TicketRole } from "@quincejam/protocol/constants";
+import { DOC_CODEC, MAX_FRAME_BYTES, type TicketRole } from "@quincejam/protocol/constants";
 import { isQjError, QjError, WS_CLOSE } from "@quincejam/protocol/errors";
 import { FRAME, frame, frameType } from "@quincejam/protocol/frames";
 import { type EventsMessage, makeMessage } from "@quincejam/protocol/queue";
-import type { BoardRoomRpc, BoardRoomStats, LoroFrontiers } from "@quincejam/protocol/rpc";
+import {
+  type BoardRoomRpc,
+  type BoardRoomStats,
+  type LoroFrontiers,
+  type RpcMeta,
+  workspaceMeterStub,
+} from "@quincejam/protocol/rpc";
 import { BLOB_RETRY_MS, FLUSH_DELAY_MS, SNAPSHOT_CHUNK_BYTES } from "../constants";
 import type { RtEnv } from "../env";
 import { errorResponse, requestIdOf, upgradeRequired } from "../http";
@@ -32,6 +38,7 @@ import { BoardStore } from "./store";
 
 const EDITOR_TAG = "cap:edit";
 
+type AuditMessage = Extract<EventsMessage, { type: "audit.record" }>;
 type SnapshottedMessage = Extract<EventsMessage, { type: "board.snapshotted" }>;
 
 interface SnapshotUpload {
@@ -85,6 +92,12 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     const reqId = requestIdOf(request);
     try {
       if (action === "ws") return await this.acceptSocket(request, boardId, reqId);
+      if (action === "snapshot" && request.method === "GET") {
+        return await this.readSnapshot(request, boardId);
+      }
+      if (action === "updates" && request.method === "POST") {
+        return await this.postUpdate(request, boardId, reqId);
+      }
       throw new QjError("NOT_FOUND", "Not found");
     } catch (err) {
       if (!isQjError(err)) this.log.error("board request failed", { reqId, bid: boardId, err });
@@ -239,8 +252,31 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     if (this.pending.dirty) await this.armAlarm(FLUSH_DELAY_MS);
   }
 
-  async revoke(): Promise<{ closed: number }> {
-    throw new QjError("NOT_IMPLEMENTED");
+  async revoke(uid: string, meta?: RpcMeta): Promise<{ closed: number }> {
+    const sockets = liveSockets(this.ctx, `u:${uid}`);
+    for (const ws of sockets) {
+      sendError(ws, new QjError("REVOKED"), true);
+      ws.close(WS_CLOSE.UNAUTHORIZED, "revoked");
+    }
+    const closed = sockets.length;
+    const { boardId, workspaceId } = this.store.meta();
+    if (closed > 0 && boardId !== null && workspaceId !== null) {
+      await this.events.send(
+        makeMessage<AuditMessage>({
+          type: "audit.record",
+          workspaceId,
+          actorType: "system",
+          actorId: "qj-rt",
+          action: "board.revoke",
+          targetType: "board",
+          targetId: boardId,
+          meta: { uid, closed },
+          createdAt: Date.now(),
+          ...(meta?.reqId === undefined ? {} : { reqId: meta.reqId }),
+        }),
+      );
+    }
+    return { closed };
   }
 
   /** Does not load the engine. */
@@ -261,20 +297,67 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     };
   }
 
-  async exportAt(): Promise<{ key: string; seq: number; sizeBytes: number }> {
-    throw new QjError("NOT_IMPLEMENTED");
+  /** Forces a snapshot of the current state. Exporting an older state is not implemented. */
+  async exportAt(
+    frontiers: LoroFrontiers | null,
+  ): Promise<{ key: string; seq: number; sizeBytes: number }> {
+    if (frontiers !== null) {
+      throw new QjError("NOT_IMPLEMENTED", "NOT_IMPLEMENTED: export at frontiers");
+    }
+    if (this.store.meta().boardId === null) {
+      throw new QjError("NOT_FOUND", "NOT_FOUND: board room has no state");
+    }
+    await this.ensureLoaded();
+    this.flush();
+    return this.snapshotNow();
   }
 
-  async refreshEntitlements(): Promise<void> {
-    throw new QjError("NOT_IMPLEMENTED");
+  /** Gives every live socket the current limits of its user, as a new ticket would. */
+  async refreshEntitlements(meta?: RpcMeta): Promise<void> {
+    const { workspaceId } = this.store.meta();
+    if (workspaceId === null) return;
+    const meter = workspaceMeterStub(this.env.WORKSPACE_METER, workspaceId);
+    const uids = new Set(liveSockets(this.ctx).map((ws) => attachmentOf(ws).uid));
+    for (const userId of uids) {
+      const lim = ticketLimits(await meter.getEntitlements({ workspaceId, userId }, meta));
+      // Read again after the await: sockets come and go, and each message moves its bucket.
+      for (const ws of liveSockets(this.ctx, `u:${userId}`)) {
+        ws.serializeAttachment({ ...attachmentOf(ws), lim });
+      }
+    }
   }
 
-  private async acceptSocket(request: Request, boardId: string, rid: string): Promise<Response> {
-    upgradeRequired(request);
+  /** Verifies the ticket of a request for this board and loads the document. */
+  private async authorize(
+    request: Request,
+    boardId: string,
+  ): Promise<{ claims: TicketClaims; engine: SyncEngine }> {
     const claims = await authenticate(request, this.env, { id: boardId, modes: ["hosted"] });
     const engine = await this.ensureLoaded(claims);
     // Refuses a ticket of another workspace, also when that ticket waited for someone else's load.
     this.store.setIdentity(claims.bid, claims.wid);
+    return { claims, engine };
+  }
+
+  private async readSnapshot(request: Request, boardId: string): Promise<Response> {
+    const { engine } = await this.authorize(request, boardId);
+    return new Response(engine.snapshot(), {
+      headers: { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" },
+    });
+  }
+
+  private async postUpdate(request: Request, boardId: string, rid: string): Promise<Response> {
+    const { claims } = await this.authorize(request, boardId);
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.length > MAX_FRAME_BYTES) throw new QjError("PAYLOAD_TOO_LARGE");
+    const { sub: uid, role, lim } = claims;
+    await this.acceptUpdate(bytes, { uid, role, lim, rid });
+    return Response.json({ accepted: true }, { status: 202 });
+  }
+
+  private async acceptSocket(request: Request, boardId: string, rid: string): Promise<Response> {
+    upgradeRequired(request);
+    const { claims, engine } = await this.authorize(request, boardId);
 
     // No await from here on: two upgrades must not pass the same editor count.
     const { sub: uid, cid, role, anon, mode, lim } = claims;

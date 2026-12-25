@@ -96,6 +96,14 @@ export function sqlAll<T = Record<string, unknown>>(
   );
 }
 
+/**
+ * A native promise for the call. An RpcPromise is a proxy: `expect` reads properties of it, and each
+ * of those becomes a promise of its own that rejects unhandled when the call fails.
+ */
+export async function settled<T>(call: Promise<T>): Promise<T> {
+  return call;
+}
+
 /** Milliseconds until the armed alarm, or null. */
 export function alarmIn(stub: DurableObjectStub): Promise<number | null> {
   return runInDurableObject(stub, async (_instance, state) => {
