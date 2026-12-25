@@ -1,0 +1,155 @@
+import { runInDurableObject } from "cloudflare:test";
+import { frame } from "@quincejam/protocol/frames";
+import { uuidv7 } from "uuidv7";
+import { expect, it } from "vitest";
+import { edit, newDoc, textOf } from "./helpers/loro";
+import { alarmIn, boardDo, open, sqlAll } from "./helpers/room";
+
+it("relays Loro updates between two clients in both directions and arms a 2 s flush", async () => {
+  const id = uuidv7();
+  const [a, b] = [await open(id), await open(id)];
+  const docA = newDoc(1);
+  const u1 = edit(docA, "hello");
+  a.send(frame.update(u1));
+  expect(textOf([(await b.next("update")).bytes])).toBe("hello");
+  await a.none("update"); // no echo, no ack
+  const ms = await alarmIn(boardDo(id));
+  expect(ms).toBeGreaterThan(1_000);
+  expect(ms).toBeLessThanOrEqual(2_000);
+  const docB = newDoc(2);
+  docB.import(u1);
+  b.send(frame.update(edit(docB, " world")));
+  expect(textOf([u1, (await a.next("update")).bytes])).toBe("hello world");
+  a.send(frame.update(u1)); // duplicate: accepted, not rebroadcast
+  await b.none("update");
+});
+
+it("viewers and commenters get a non-fatal READ_ONLY and stay connected", async () => {
+  const id = uuidv7();
+  const watcher = await open(id);
+  for (const role of ["viewer", "commenter"] as const) {
+    const s = await open(id, { role });
+    s.send(frame.update(edit(newDoc(1), "x")));
+    expect(await s.next("error")).toMatchObject({ fatal: false, error: { code: "READ_ONLY" } });
+    s.send(frame.sync(new Uint8Array(0)));
+    await s.next("syncReply");
+    expect(s.closed).toBeNull();
+  }
+  await watcher.none("update");
+});
+
+it("rejects an update over lim.bytes with ENTITLEMENT_EXCEEDED for board.max_bytes, counting pending bytes", async () => {
+  const id = uuidv7();
+  const d = newDoc(1);
+  const [u1, u2] = [edit(d, "x".repeat(200)), edit(d, "y".repeat(200))];
+  const a = await open(id, { lim: { editors: null, bytes: u1.length + u2.length - 1 } });
+  const b = await open(id, { role: "viewer" });
+  a.send(frame.update(u1)); // fits
+  await b.next("update");
+  a.send(frame.update(u2)); // one byte too many
+  expect(await a.next("error")).toMatchObject({
+    fatal: false,
+    error: {
+      code: "ENTITLEMENT_EXCEEDED",
+      feature_key: "board.max_bytes",
+      current: u1.length,
+      limit: u1.length + u2.length - 1,
+    },
+  });
+  await b.none("update");
+  const c = await open(id, { lim: { editors: null, bytes: u1.length + u2.length } });
+  c.send(frame.update(u2)); // exactly at the limit
+  await b.next("update");
+});
+
+it("answers BAD_UPDATE for bytes the engine cannot import", async () => {
+  const id = uuidv7();
+  const [a, b] = [await open(id), await open(id)];
+  a.send(frame.update(Uint8Array.of(1, 2, 3, 4)));
+  expect(await a.next("error")).toMatchObject({ fatal: false, error: { code: "BAD_UPDATE" } });
+  await b.none("update");
+  expect(await alarmIn(boardDo(id))).toBeNull();
+});
+
+it("SYNC returns what the peer lacks and SNAPSHOT_REQ the whole document", async () => {
+  const id = uuidv7();
+  const [a, b] = [await open(id), await open(id)];
+  a.send(frame.update(edit(newDoc(1), "hello")));
+  await b.next("update");
+  const c = await open(id, { role: "viewer" });
+  c.send(frame.sync(new Uint8Array(0)));
+  expect(textOf([(await c.next("syncReply")).bytes])).toBe("hello");
+  c.send(frame.snapshotReq());
+  expect(textOf([(await c.next("snapshot")).bytes])).toBe("hello");
+});
+
+it("relays PRESENCE unchanged to the others and persists nothing", async () => {
+  const id = uuidv7();
+  const [a, b] = [await open(id, { role: "viewer" }), await open(id)];
+  a.send(frame.presence("c-a", { x: 1, y: 2 }));
+  expect(await b.next("presence")).toEqual({ t: "presence", cid: "c-a", data: { x: 1, y: 2 } });
+  await a.none("presence");
+  expect(await sqlAll(boardDo(id), "SELECT count(*) AS n FROM updates")).toEqual([{ n: 0 }]);
+  expect(await alarmIn(boardDo(id))).toBeNull();
+});
+
+it("closes with 1009 over 1 MiB and accepts exactly 1 MiB", async () => {
+  const id = uuidv7();
+  const a = await open(id);
+  a.send(new Uint8Array(1_048_576).fill(2)); // an UPDATE frame of the maximum size
+  expect((await a.next("error")).error.code).toBe("BAD_UPDATE"); // judged as an update, not closed
+  a.send(new Uint8Array(1_048_577).fill(2));
+  expect((await a.waitClosed()).code).toBe(1009);
+});
+
+it("closes with 1008 after the token bucket is empty", async () => {
+  const id = uuidv7();
+  const a = await open(id, { role: "viewer" });
+  const p = frame.presence("c", 1);
+  for (let i = 0; i < 400; i++) a.send(p);
+  expect((await a.waitClosed()).code).toBe(1008);
+});
+
+it("malformed input is a non-fatal BAD_FRAME (Review Focus 5)", async () => {
+  const id = uuidv7();
+  const a = await open(id);
+  const bad: (Uint8Array | string)[] = [
+    "hello", // a text message other than ping
+    Uint8Array.of(0x7e), // unknown type byte
+    new Uint8Array(0), // zero-length message
+    frame.join({ cid: "c", uid: "u", role: "viewer", anon: false }), // server-only frame
+    frame.hello({
+      seq: 0,
+      vv: new Uint8Array(0),
+      codec: "x",
+      peers: [],
+      cid: "c",
+      role: "viewer",
+      mode: "hosted",
+    }),
+    frame.signal({ kind: "bye", data: null }), // Signaling-only frame
+    Uint8Array.of(0x05, 0), // SNAPSHOT_REQ with a body
+    frame.sync(Uint8Array.of(255, 255, 255)), // garbage version vector
+  ];
+  for (const m of bad) {
+    a.send(m);
+    expect(await a.next("error")).toMatchObject({ fatal: false, error: { code: "BAD_FRAME" } });
+  }
+  a.send(frame.sync(new Uint8Array(0)));
+  await a.next("syncReply");
+  expect(a.closed).toBeNull();
+});
+
+it("an internal failure sends a fatal INTERNAL and closes with 1011", async () => {
+  const id = uuidv7();
+  const a = await open(id);
+  await runInDurableObject(boardDo(id), (i) => {
+    if (!i.engine) throw new Error("the engine is not loaded");
+    i.engine.ingest = () => {
+      throw new Error("boom");
+    };
+  });
+  a.send(frame.update(edit(newDoc(1), "x")));
+  expect(await a.next("error")).toMatchObject({ fatal: true, error: { code: "INTERNAL" } });
+  expect((await a.waitClosed()).code).toBe(1011);
+});

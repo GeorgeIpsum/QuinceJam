@@ -1,8 +1,8 @@
 import type { TicketLimits } from "@quincejam/auth/ticket";
-import type { TicketRole } from "@quincejam/protocol/constants";
-import { QjError, toErrorBody } from "@quincejam/protocol/errors";
+import { MAX_FRAME_BYTES, type TicketRole } from "@quincejam/protocol/constants";
+import { QjError, toErrorBody, WS_CLOSE } from "@quincejam/protocol/errors";
 import { frame, type Peer } from "@quincejam/protocol/frames";
-import type { Bucket } from "./bucket";
+import { type Bucket, takeToken } from "./bucket";
 
 /** The state of one socket. It lives in the attachment, so it survives hibernation. */
 export interface SocketAttachment {
@@ -74,4 +74,27 @@ export function sendAll(
 
 export function sendError(ws: WebSocket, e: unknown, fatal = false): void {
   sendAll([ws], frame.error(toErrorBody(e).body, fatal));
+}
+
+/**
+ * Applies the per-socket limits to an incoming message. Returns the bytes of a binary message to
+ * handle, or null when the message is finished with: the socket was closed or got its error.
+ */
+export function admit(ws: WebSocket, message: string | ArrayBuffer): ArrayBuffer | null {
+  const attachment = attachmentOf<{ bucket: Bucket }>(ws);
+  const { ok, bucket } = takeToken(attachment.bucket, Date.now());
+  ws.serializeAttachment({ ...attachment, bucket });
+  if (!ok) {
+    ws.close(WS_CLOSE.RATE, "rate limit");
+    return null;
+  }
+  if (typeof message === "string") {
+    sendError(ws, new QjError("BAD_FRAME"));
+    return null;
+  }
+  if (message.byteLength > MAX_FRAME_BYTES) {
+    ws.close(WS_CLOSE.TOO_LARGE, "frame too large");
+    return null;
+  }
+  return message;
 }

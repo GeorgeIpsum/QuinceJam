@@ -1,14 +1,15 @@
 import { DurableObject } from "cloudflare:workers";
 import { type Blobs, getBlobs } from "@quincejam/adapters";
-import { canEdit, type TicketClaims } from "@quincejam/auth/ticket";
+import { canEdit, type TicketLimits } from "@quincejam/auth/ticket";
 import { migrateBoardRoom } from "@quincejam/do-schema";
 import { EntitlementExceededError } from "@quincejam/entitlements";
 import { createLogger, metric } from "@quincejam/log";
-import { DOC_CODEC } from "@quincejam/protocol/constants";
-import { isQjError, QjError } from "@quincejam/protocol/errors";
-import { frame } from "@quincejam/protocol/frames";
+import { DOC_CODEC, type TicketRole } from "@quincejam/protocol/constants";
+import { isQjError, QjError, WS_CLOSE } from "@quincejam/protocol/errors";
+import { FRAME, frame, frameType } from "@quincejam/protocol/frames";
 import type { EventsMessage } from "@quincejam/protocol/queue";
 import type { BoardRoomRpc, BoardRoomStats } from "@quincejam/protocol/rpc";
+import { FLUSH_DELAY_MS } from "../constants";
 import type { RtEnv } from "../env";
 import { errorResponse, requestIdOf, upgradeRequired } from "../http";
 import type { SyncEngine } from "../sync/engine";
@@ -16,12 +17,14 @@ import { LoroEngineFactory } from "../sync/loro-engine";
 import { authenticate } from "../ticket";
 import { newBucket } from "../ws/bucket";
 import {
+  admit,
   attachmentOf,
   liveSockets,
   peerOf,
   replaceable,
   type SocketAttachment,
   sendAll,
+  sendError,
 } from "../ws/sockets";
 import { BoardStore } from "./store";
 
@@ -34,6 +37,14 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
   blobs: Blobs;
   /** Owned by the instance: `env` is shared by every object in the isolate. */
   events: { send(message: EventsMessage): Promise<void> };
+
+  /** What was accepted since the last flush. `dirty`: the document moved on, so there is work. */
+  readonly pending: { bytes: number; authors: Set<string>; dirty: boolean; rid: string | null } = {
+    bytes: 0,
+    authors: new Set(),
+    dirty: false,
+    rid: null,
+  };
 
   private readonly store: BoardStore;
   private loading: Promise<SyncEngine> | null = null;
@@ -65,12 +76,73 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     }
   }
 
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    try {
+      const admitted = admit(ws, message);
+      if (admitted) await this.handleFrame(ws, admitted);
+    } catch (err) {
+      if (isQjError(err)) {
+        sendError(ws, err);
+        return;
+      }
+      // The client is answered first: a fault in storage would also fail the lookups for the log.
+      sendError(ws, new QjError("INTERNAL"), true);
+      ws.close(WS_CLOSE.INTERNAL, "internal error");
+      const { rid, uid } = attachmentOf(ws);
+      const bid = this.store.meta().boardId ?? undefined;
+      this.log.error("board message failed", { reqId: rid, bid, uid, err });
+    }
+  }
+
   override async webSocketClose(ws: WebSocket): Promise<void> {
     this.announceLeave(ws);
   }
 
   override async webSocketError(ws: WebSocket): Promise<void> {
     this.announceLeave(ws);
+  }
+
+  /** Must exist for `setAlarm` to be allowed. */
+  override async alarm(): Promise<void> {}
+
+  /**
+   * Imports an update, relays it to every live socket but `except` and arms the flush alarm. Throws
+   * READ_ONLY, ENTITLEMENT_EXCEEDED for board.max_bytes, or BAD_UPDATE.
+   */
+  async acceptUpdate(
+    bytes: Uint8Array,
+    from: { uid: string; role: TicketRole; lim: TicketLimits; rid: string },
+    except?: WebSocket,
+  ): Promise<void> {
+    if (!canEdit(from.role)) throw new QjError("READ_ONLY");
+    const engine = await this.ensureLoaded();
+
+    const { sizeBytes, workspaceId, boardId } = this.store.meta();
+    const current = sizeBytes + this.pending.bytes;
+    if (from.lim.bytes !== null && current + bytes.length > from.lim.bytes) {
+      throw new EntitlementExceededError("board.max_bytes", current, from.lim.bytes);
+    }
+
+    const before = engine.versionVector();
+    const { accepted, broadcast } = engine.ingest(bytes, from.uid);
+    if (!accepted) throw new QjError("BAD_UPDATE");
+    if (broadcast) {
+      this.pending.bytes += bytes.length;
+      sendAll(liveSockets(this.ctx), frame.update(bytes), except);
+      metric(this.env, "update_bytes", bytes.length, {
+        wid: workspaceId ?? undefined,
+        bid: boardId ?? undefined,
+      });
+    }
+    if (!sameBytes(before, engine.versionVector())) {
+      this.pending.dirty = true;
+      this.pending.authors.add(from.uid);
+      this.pending.rid = from.rid;
+    }
+
+    if (this.pending.dirty && (await this.ctx.storage.getAlarm()) === null) {
+      await this.ctx.storage.setAlarm(Date.now() + FLUSH_DELAY_MS);
+    }
   }
 
   async revoke(): Promise<{ closed: number }> {
@@ -92,7 +164,8 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
   private async acceptSocket(request: Request, boardId: string, rid: string): Promise<Response> {
     upgradeRequired(request);
     const claims = await authenticate(request, this.env, { id: boardId, modes: ["hosted"] });
-    const engine = await this.ensureLoaded(claims);
+    this.store.setIdentity(claims.bid, claims.wid);
+    const engine = await this.ensureLoaded();
 
     // No await from here on: two upgrades must not pass the same editor count.
     const { sub: uid, cid, role, anon, mode, lim } = claims;
@@ -132,12 +205,36 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  private async handleFrame(ws: WebSocket, message: ArrayBuffer): Promise<void> {
+    const engine = await this.ensureLoaded();
+    const payload = new Uint8Array(message).subarray(1);
+    switch (frameType(message)) {
+      case FRAME.PRESENCE:
+        // Relayed as received, never decoded.
+        sendAll(liveSockets(this.ctx), new Uint8Array(message), ws);
+        return;
+      case FRAME.UPDATE:
+        await this.acceptUpdate(payload, attachmentOf(ws), ws);
+        return;
+      case FRAME.SYNC: {
+        const missing = engine.since(payload);
+        sendAll([ws], missing ? frame.syncReply(missing) : frame.snapshot(engine.snapshot()));
+        return;
+      }
+      case FRAME.SNAPSHOT_REQ:
+        if (payload.length > 0) throw new QjError("BAD_FRAME");
+        sendAll([ws], frame.snapshot(engine.snapshot()));
+        return;
+      default:
+        throw new QjError("BAD_FRAME");
+    }
+  }
+
   /**
-   * Binds the object to the board and workspace of the ticket and loads the document once, also
-   * when several requests arrive together. A failed load is tried again by the next request.
+   * Loads the document once, also when several requests arrive together; after hibernation it has to
+   * be loaded again. A failed load is tried again by the next request.
    */
-  private async ensureLoaded(claims: TicketClaims): Promise<SyncEngine> {
-    this.store.setIdentity(claims.bid, claims.wid);
+  private async ensureLoaded(): Promise<SyncEngine> {
     if (this.engine) return this.engine;
     this.loading ??= this.loadEngine().finally(() => {
       this.loading = null;
@@ -166,4 +263,8 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     if (liveSockets(this.ctx, `c:${cid}`, ws).length > 0) return;
     sendAll(liveSockets(this.ctx, undefined, ws), frame.leave(cid));
   }
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
 }
