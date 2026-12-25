@@ -29,6 +29,12 @@ const metaOf = async (id: string) =>
     ]),
   );
 
+/** `runDurableObjectAlarm` runs an alarm early, so the wait for the next upload has to end early too. */
+const skipUploadBackoff = (id: string) =>
+  runInDurableObject(boardDo(id), (i) => {
+    i.nextUploadAt = 0;
+  });
+
 it("writes one coalesced row per alarm and arms nothing when idle", async () => {
   const id = uuidv7();
   const A = { sub: uuidv7() };
@@ -240,6 +246,7 @@ it("keeps the snapshot in SQLite and retries when the blob put fails (Review Foc
   expect(events).toEqual([]);
   expect((await metaOf(id)).snapshot_key).toBeUndefined();
   expect(await blobs.head(key(id, 1))).toBeNull();
+  await skipUploadBackoff(id);
   expect(await runDurableObjectAlarm(boardDo(id))).toBe(true);
   expect(await blobText(key(id, 1))).toBe("hello");
   expect(events).toHaveLength(1);
@@ -312,4 +319,47 @@ it("keeps flushing edits to SQLite within 2 s while the blob store is down", asy
   expect(await runDurableObjectAlarm(boardDo(id))).toBe(true);
   expect(await blobText(key(id, 1))).toBe("one");
   expect((await rows(id)).map((r) => r.seq)).toEqual([2]);
+});
+
+it("an edit during an outage is flushed without trying the upload again before its 30 s are over", async () => {
+  const id = uuidv7();
+  const d = newDoc(1);
+  const [a, b] = [await open(id), await open(id, { role: "viewer" })];
+  a.send(frame.update(edit(d, "one")));
+  await b.next("update");
+  const put = await runInDurableObject(boardDo(id), async (i) => {
+    const spy = vi.spyOn(i.blobs, "put").mockRejectedValue(new Error("down"));
+    await expect(i.snapshotNow()).rejects.toMatchObject({ code: "UPSTREAM_FAILED" });
+    return spy;
+  });
+  expect(put).toHaveBeenCalledTimes(1);
+
+  for (const [text, seq] of [
+    [" two", 2],
+    [" three", 3],
+  ] as const) {
+    a.send(frame.update(edit(d, text)));
+    await b.next("update");
+    await vi.waitFor(async () => expect(await alarmIn(boardDo(id))).toBeLessThanOrEqual(2_000));
+    expect(await runDurableObjectAlarm(boardDo(id))).toBe(true);
+    expect((await rows(id)).at(-1)?.seq).toBe(seq);
+    expect(put).toHaveBeenCalledTimes(1);
+    // The alarm goes back to what is left of the 30 s.
+    expect(await alarmIn(boardDo(id))).toBeGreaterThan(20_000);
+    expect(await alarmIn(boardDo(id))).toBeLessThanOrEqual(30_000);
+  }
+
+  await skipUploadBackoff(id);
+  await runDurableObjectAlarm(boardDo(id));
+  expect(put).toHaveBeenCalledTimes(2); // due: tried again, and the wait starts over
+  a.send(frame.update(edit(d, " four")));
+  await b.next("update");
+  await runDurableObjectAlarm(boardDo(id));
+  expect(put).toHaveBeenCalledTimes(2);
+
+  put.mockRestore();
+  await skipUploadBackoff(id);
+  await runDurableObjectAlarm(boardDo(id));
+  expect(await blobText(key(id, 1))).toBe("one");
+  expect(await alarmIn(boardDo(id))).toBeNull();
 });

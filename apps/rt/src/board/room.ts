@@ -59,6 +59,9 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     rid: null,
   };
 
+  /** No retry of a failed upload before this time. In memory: losing it costs one early retry. */
+  nextUploadAt = 0;
+
   private readonly store: BoardStore;
   private loading: Promise<SyncEngine> | null = null;
   private readonly log = createLogger({ svc: "rt" });
@@ -127,7 +130,9 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
         // Also replaces a stored snapshot that is still waiting for its upload.
         await this.snapshotNow(now);
       } else if (this.store.snapshotUploadPending()) {
-        await this.retryUpload(now);
+        // An edit pulls the alarm forward to its flush; the upload still waits for its own time.
+        if (now >= this.nextUploadAt) await this.retryUpload(now);
+        else await this.armAlarm(this.nextUploadAt - now);
       }
     } catch (err) {
       this.log.error("board.alarm", { err, bid: this.store.meta().boardId ?? undefined });
@@ -402,6 +407,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
 
   /** Repeats the upload of the snapshot in SQLite. Its request id is not stored. */
   private async retryUpload(now: number): Promise<void> {
+    this.nextUploadAt = now + BLOB_RETRY_MS; // also when the stored snapshot cannot be imported
     const bytes = this.store.snapshotBytes();
     if (!bytes) return;
     const { snapshotSeq: seq, snapshotAt } = this.store.meta();
@@ -432,6 +438,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
         }),
       );
     } catch (cause) {
+      this.nextUploadAt = Date.now() + BLOB_RETRY_MS;
       await this.armAlarm(BLOB_RETRY_MS);
       throw this.upstreamFailed("snapshot upload failed", cause, boardId);
     }
