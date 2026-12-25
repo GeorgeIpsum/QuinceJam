@@ -1,11 +1,14 @@
+import { passkey } from "@better-auth/passkey";
 import type { AdaptersEnv } from "@quincejam/adapters";
 import { authSchema, createDb, type Db } from "@quincejam/db";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { bearer, emailOTP, magicLink, openAPI, organization } from "better-auth/plugins";
+import { anonymous, bearer, emailOTP, magicLink, openAPI, organization } from "better-auth/plugins";
 import { uuidv7 } from "uuidv7";
 import type { AuthEnv } from "./index";
-import { sendAuthMessage } from "./messages";
+import { linkAnonymousUser } from "./link-anonymous";
+import { sendAuthMessage, sendInvitation } from "./messages";
+import { passkeyOptions } from "./passkey-user";
 import { createPersonalWorkspace, firstWorkspaceId } from "./workspaces";
 
 export type Auth = ReturnType<typeof createAuth>;
@@ -54,6 +57,7 @@ export function createAuth(
       sendVerificationEmail: ({ user, url, token }) =>
         send({ template: "verify-email", to: user.email, tags: { url }, secret: token }),
     },
+    socialProviders: socialProviders(env),
     databaseHooks: {
       user: {
         create: {
@@ -97,11 +101,28 @@ export function createAuth(
         creatorRole: "owner",
         allowUserToCreateOrganization: (user) => !user.isAnonymous,
         invitationExpiresIn: 172_800,
+        sendInvitationEmail: (data) => sendInvitation(env, data, opts.waitUntil),
       }),
+      anonymous({
+        onLinkAccount: ({ anonymousUser, newUser }) =>
+          linkAnonymousUser(db, anonymousUser.user.id, newUser.user.id),
+      }),
+      passkey(passkeyOptions(env, db)),
       bearer(),
       openAPI(),
     ],
   });
+}
+
+/** A provider is offered only when both its id and its secret are set. */
+function socialProviders(env: AuthEnv) {
+  const google = credentials(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET);
+  const github = credentials(env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET);
+  return { ...(google && { google }), ...(github && { github }) };
+}
+
+function credentials(clientId: string | undefined, clientSecret: string | undefined) {
+  return clientId && clientSecret ? { clientId, clientSecret } : undefined;
 }
 
 function splitCsv(value: string | undefined): string[] {

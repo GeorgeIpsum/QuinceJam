@@ -1,10 +1,10 @@
-import { type Db, member, workspace } from "@quincejam/db";
+import { type Db, type DbOrTx, member, workspace } from "@quincejam/db";
 import { asc, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 
 /** Inserts the workspace and its owner's membership in one transaction. */
 export async function createWorkspace(
-  db: Db,
+  db: DbOrTx,
   input: { name: string; slug: string; ownerId: string; metadata?: Record<string, unknown> },
 ): Promise<typeof workspace.$inferSelect> {
   const { name, slug, ownerId, metadata } = input;
@@ -22,7 +22,7 @@ export async function createWorkspace(
 }
 
 export function createPersonalWorkspace(
-  db: Db,
+  db: DbOrTx,
   user: { id: string },
 ): Promise<typeof workspace.$inferSelect> {
   return createWorkspace(db, {
