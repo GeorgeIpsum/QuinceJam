@@ -10,7 +10,11 @@ export interface RecordUsageInput {
   idempotencyKey: string;
   userId?: string | null;
   boardId?: string | null;
-  /** Part of the conflict target, so a retry must send the same value. Defaults to now. */
+  /**
+   * Part of the conflict target, so a retry must send the same value. Defaults to now. Not bounded:
+   * a value past the premade partitions is stored in usage_events_default, and once pg_partman
+   * reaches that month it creates no further partitions until the row is moved out.
+   */
   occurredAt?: Date;
   meta?: Record<string, unknown>;
 }

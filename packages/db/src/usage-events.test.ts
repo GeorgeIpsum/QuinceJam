@@ -139,6 +139,48 @@ test("a late event outside the premade range is stored in the default partition 
   expect(await partitionOf(late.idempotencyKey)).toBe("usage_events_default");
 });
 
+test("a far-future event is stored once, blocks maintenance, and can be moved out with its id kept", async () => {
+  const own = await createTestDatabase(); // the event would block maintenance for the other tests
+  try {
+    const held = sql`from only usage_events_default where occurred_at > now()`;
+    const heldCount = async () =>
+      (await own.db.execute<{ n: number }>(sql`select count(*)::int as n ${held}`))[0]?.n;
+    const stored = async () =>
+      (
+        await own.db.execute<{ id: string; p: string }>(
+          sql`select id::text as id, tableoid::regclass::text as p from usage_events`,
+        )
+      ).map(({ id, p }) => ({ id, p }));
+    const future = event({ occurredAt: new Date(Date.now() + 240 * 86_400_000) });
+    expect(await recordUsage(own.db, future)).toEqual({ inserted: true });
+    expect(await recordUsage(own.db, future)).toEqual({ inserted: false });
+    const before = await stored();
+    expect(before).toEqual([{ id: expect.any(String), p: "usage_events_default" }]);
+
+    // A larger premake stands in for the months passing. The call succeeds, but the row stays put.
+    await own.db.execute(sql`update partman.part_config set premake = 10`);
+    await own.db.execute(sql`call partman.run_maintenance_proc()`);
+    expect(await stored()).toEqual(before);
+    expect(await heldCount()).toBe(1);
+
+    // partman.partition_data_proc cannot do this: id is GENERATED ALWAYS, and a new id would make
+    // a reader that tracks the last id count the event twice.
+    await own.db.transaction(async (tx) => {
+      await tx.execute(sql`create temp table held on commit drop as select * ${held}`);
+      await tx.execute(sql`delete ${held}`);
+      await tx.execute(sql`select partman.run_maintenance('public.usage_events')`);
+      await tx.execute(sql`insert into usage_events overriding system value select * from held`);
+    });
+    expect(await stored()).toEqual([
+      { id: before[0]?.id, p: expect.stringMatching(/^usage_events_p\d{8}$/) },
+    ]);
+    expect(await heldCount()).toBe(0);
+    expect(await recordUsage(own.db, future)).toEqual({ inserted: false });
+  } finally {
+    await own.drop();
+  }
+});
+
 test("only usage keys and whole quantities are accepted", async () => {
   const bad = event({ featureKey: "boards.max_per_workspace" as never });
   await expect(recordUsage(db(), bad)).rejects.toThrow(RangeError);
