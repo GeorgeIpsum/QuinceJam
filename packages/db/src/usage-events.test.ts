@@ -3,6 +3,7 @@ import { uuidv7 } from "uuidv7";
 import { expect, test } from "vitest";
 import { recordUsage, usageEvents } from "./index";
 import { describeTable, useTestDb } from "./test-helpers";
+import { createTestDatabase } from "./testing";
 
 const db = useTestDb();
 const T = "timestamptz";
@@ -61,6 +62,29 @@ test("pg_partman manages monthly partitions, 4 ahead, with a default partition",
     ).n,
   ).toBeGreaterThanOrEqual(6);
   await db().execute(sql`call partman.run_maintenance_proc()`); // the nightly cron's call
+});
+
+test("maintenance keeps creating partitions while the ledger is empty", async () => {
+  const own = await createTestDatabase(); // the shared database has events from other tests
+  try {
+    const partitions = async () =>
+      (
+        await own.db.execute<{ name: string }>(sql`select inhrelid::regclass::text as name
+          from pg_inherits where inhparent = 'public.usage_events'::regclass order by name desc`)
+      ).map((r) => r.name);
+    const before = await partitions();
+    const furthest = before.find((name) => /^usage_events_p\d{8}$/.test(name)) ?? "";
+    expect(furthest).not.toBe("");
+    // One premade month short of the target, as when a month passes without usage.
+    await own.db.execute(sql`drop table ${sql.identifier(furthest)}`);
+    expect(await partitions()).not.toContain(furthest);
+    await own.db.execute(sql`call partman.run_maintenance_proc()`);
+    // Not an exact list: late in a month pg_partman also creates one month more.
+    expect(await partitions()).toEqual(expect.arrayContaining(before));
+    expect(await own.db.select().from(usageEvents)).toEqual([]);
+  } finally {
+    await own.drop();
+  }
 });
 
 test("recordUsage is idempotent on (idempotencyKey, occurredAt) and stores every field", async () => {

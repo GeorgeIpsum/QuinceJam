@@ -15,3 +15,5 @@ CREATE TABLE "usage_events" (
 CREATE INDEX "usage_events_workspace_occurred_idx" ON "usage_events" ("workspace_id", "occurred_at" DESC);
 --> statement-breakpoint
 SELECT partman.create_parent(p_parent_table := 'public.usage_events', p_control := 'occurred_at', p_interval := '1 month', p_premake := 4);
+--> statement-breakpoint
+UPDATE partman.part_config SET infinite_time_partitions = true WHERE parent_table = 'public.usage_events';
