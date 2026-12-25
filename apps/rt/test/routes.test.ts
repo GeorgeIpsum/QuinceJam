@@ -145,6 +145,29 @@ it("/internal/evict needs the token, evicts each kind, and does not exist in pro
   ).toBe(404);
 });
 
+it("/internal/evict fails when the call ends in anything but the abort", async () => {
+  const lines: string[] = [];
+  const evictWith = (evictForTest: () => Promise<void>) =>
+    createRtApp({ sink: (line) => lines.push(line) }).request(
+      "/internal/evict",
+      {
+        method: "POST",
+        body: JSON.stringify({ kind: "meter", id: "any" }),
+        headers: { "X-QJ-Internal-Token": "test-internal-token" },
+      },
+      {
+        ...env,
+        WORKSPACE_METER: { idFromName: (name: string) => name, get: () => ({ evictForTest }) },
+      },
+    );
+  const overloaded = await evictWith(() => Promise.reject(new Error("object is overloaded")));
+  expect([overloaded.status, await codeOf(overloaded)]).toEqual([500, "INTERNAL"]);
+  const resolved = await evictWith(() => Promise.resolve());
+  expect([resolved.status, await codeOf(resolved)]).toEqual([500, "INTERNAL"]);
+  expect(lines.join("\n")).toContain("object is overloaded");
+  expect(lines.join("\n")).not.toContain("object evicted");
+});
+
 it("the objects refuse an eviction themselves where the route is off", () => {
   const ctx = { abort: vi.fn() };
   const abortIn = (QJ_ENV: string) => abortObject(ctx as unknown as DurableObjectState, { QJ_ENV });

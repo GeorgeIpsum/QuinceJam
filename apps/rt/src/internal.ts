@@ -7,6 +7,9 @@ import type { RtEnv } from "./env";
 
 const INTERNAL_ENVS = ["staging", "development", "test"];
 
+/** The abort reason. The caller of an aborted object sees it as the message of the rejection. */
+const EVICT_REASON = "evicted by /internal/evict";
+
 const NAMESPACES = {
   board: "BOARD_ROOM",
   meter: "WORKSPACE_METER",
@@ -26,7 +29,7 @@ export function isInternalEnv(env: { QJ_ENV: string }): boolean {
 /** The body of `evictForTest` in every Durable Object class. Never returns normally. */
 export function abortObject(ctx: DurableObjectState, env: { QJ_ENV: string }): void {
   if (!isInternalEnv(env)) throw new QjError("NOT_FOUND", "NOT_FOUND: eviction is off");
-  ctx.abort("evicted by /internal/evict");
+  ctx.abort(EVICT_REASON);
 }
 
 /**
@@ -49,12 +52,13 @@ export function registerInternal(app: Hono<RtAppEnv>): void {
     const { kind, id } = body.data;
     const ns = c.env[NAMESPACES[kind]];
     const stub = ns.get(ns.idFromName(id)) as unknown as { evictForTest(): Promise<void> };
-    try {
-      await stub.evictForTest();
-    } catch (err) {
-      // Expected: the call dies with the object. Logged so that any other failure can be seen.
-      c.var.log.info("object evicted", { kind, id, err });
-    }
+    // The call dies with the object. Any other outcome does not prove an eviction, so it fails.
+    const err = await stub.evictForTest().then(
+      () => new Error("evictForTest() returned without an abort"),
+      (reason: unknown) => reason,
+    );
+    if (!(err instanceof Error && err.message.includes(EVICT_REASON))) throw err;
+    c.var.log.info("object evicted", { kind, id });
     return c.json({ evicted: true }, 202);
   });
 }
