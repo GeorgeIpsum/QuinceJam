@@ -18,7 +18,7 @@ import { type BoardRow, callerId, requireBoard, requireWorkspace } from "../lib/
 import { op } from "../lib/describe";
 import { toBoard } from "../lib/dto";
 import { audit, domainEvent } from "../lib/events";
-import { decodeCursor, encodeCursor, invalidCursor } from "../lib/pagination";
+import { decodeTimeCursor, encodeCursor } from "../lib/pagination";
 import { slugify } from "../lib/slug";
 import { releaseEntitlement, requireAuth, requireEntitlement, validate } from "../middleware";
 
@@ -26,7 +26,6 @@ const TAG = "boards";
 const QUOTA = "boards.max_per_workspace";
 
 const BoardParamSchema = z.object({ boardId: z.uuid() });
-const CursorPartsSchema = z.tuple([z.iso.datetime(), z.uuid()]);
 
 export function registerBoards(app: Hono<AppEnv>): void {
   app.get(
@@ -41,7 +40,7 @@ export function registerBoards(app: Hono<AppEnv>): void {
     validate("query", BoardListQuerySchema),
     async (c) => {
       const { workspace_id, cursor, limit } = c.req.valid("query");
-      const after = cursor === undefined ? undefined : parseCursor(cursor);
+      const after = cursor === undefined ? undefined : decodeTimeCursor(cursor);
       const { workspaceId } = await requireWorkspace(c, workspace_id, "member");
       const rows = await listBoards(c, workspaceId, { after, limit: limit + 1 });
       const page = rows.slice(0, limit);
@@ -254,10 +253,4 @@ async function publish(
   const { id, workspaceId } = row;
   await audit(c, { workspaceId, action, targetType: "board", targetId: id });
   await domainEvent(c, { workspaceId, eventType, data: { board: toBoard(row) } });
-}
-
-function parseCursor(cursor: string): [updatedAt: string, id: string] {
-  const { success, data } = CursorPartsSchema.safeParse(decodeCursor(cursor, 2));
-  if (!success) throw invalidCursor();
-  return data;
 }

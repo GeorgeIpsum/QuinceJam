@@ -1,12 +1,24 @@
-import type { boardAcl, shareLinks, workspace } from "@quincejam/db";
+import type {
+  apiKeys,
+  boardAcl,
+  shareLinks,
+  webhookDeliveries,
+  webhooks,
+  workspace,
+} from "@quincejam/db";
 import type { Entitlement, PlanId } from "@quincejam/entitlements";
 import type {
   AclEntry,
+  ApiKey,
+  ApiScope,
   Board,
   EntitlementDto,
   ShareLink,
+  Webhook,
+  WebhookDelivery,
   Workspace,
 } from "@quincejam/protocol/dto";
+import type { WebhookEventType } from "@quincejam/protocol/webhooks";
 import type { BoardRow, WorkspaceRole } from "./access";
 
 /** Drops null and undefined keys and turns Dates into ISO strings, for the public JSON. */
@@ -77,6 +89,48 @@ export function toShareLink(row: typeof shareLinks.$inferSelect): ShareLink {
     use_count: row.useCount,
     revoked_at: row.revokedAt?.toISOString(),
     created_by: row.createdBy,
+    created_at: row.createdAt.toISOString(),
+  });
+}
+
+/** Never carries the key or its hash. */
+export function toApiKey(row: typeof apiKeys.$inferSelect): ApiKey {
+  return compact({
+    id: row.id,
+    workspace_id: row.workspaceId,
+    user_id: row.userId,
+    name: row.name,
+    prefix: row.prefix,
+    scopes: row.scopes as ApiScope[],
+    last_used_at: row.lastUsedAt?.toISOString(),
+    expires_at: row.expiresAt?.toISOString(),
+    revoked_at: row.revokedAt?.toISOString(),
+    created_at: row.createdAt.toISOString(),
+  });
+}
+
+/** Never carries the secret or its hash. */
+export function toWebhook(row: typeof webhooks.$inferSelect): Webhook {
+  return {
+    id: row.id,
+    workspace_id: row.workspaceId,
+    url: row.url,
+    events: row.events as WebhookEventType[],
+    active: row.active,
+    failure_count: row.failureCount,
+    created_at: row.createdAt.toISOString(),
+  };
+}
+
+export function toWebhookDelivery(row: typeof webhookDeliveries.$inferSelect): WebhookDelivery {
+  return compact({
+    id: row.id,
+    webhook_id: row.webhookId,
+    event_type: row.eventType as WebhookEventType,
+    status: row.status,
+    attempts: row.attempts,
+    next_attempt_at: row.nextAttemptAt?.toISOString(),
+    response_code: row.responseCode ?? undefined,
     created_at: row.createdAt.toISOString(),
   });
 }

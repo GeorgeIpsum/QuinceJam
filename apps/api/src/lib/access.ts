@@ -1,7 +1,7 @@
 import { type Principal, sha256Hex } from "@quincejam/auth";
 import { boardAcl, boards, type DbOrTx, member, shareLinks } from "@quincejam/db";
 import type { TicketRole } from "@quincejam/protocol/constants";
-import { QjError } from "@quincejam/protocol/errors";
+import { isQjError, QjError } from "@quincejam/protocol/errors";
 import { and, eq, isNull, or } from "drizzle-orm";
 import type { Context } from "hono";
 import type { AppEnv } from "../app-env";
@@ -55,6 +55,29 @@ export async function requireWorkspace(
     throw new QjError("FORBIDDEN", `This needs the workspace role ${min}`);
   }
   return { workspaceId, role };
+}
+
+/**
+ * Returns `row` when the caller has the role `min` in its workspace. A missing row and one of a
+ * workspace the caller cannot see give the same `NOT_FOUND`, so the answer does not tell which ids
+ * exist.
+ */
+export async function requireOwnRow<Row extends { workspaceId: string }>(
+  c: Context<AppEnv>,
+  row: Row | undefined,
+  label: string,
+  min: WorkspaceRole,
+): Promise<Row> {
+  if (!row) throw new QjError("NOT_FOUND", `${label} not found`);
+  try {
+    await requireWorkspace(c, row.workspaceId, min);
+  } catch (err) {
+    if (isQjError(err) && err.code === "NOT_FOUND") {
+      throw new QjError("NOT_FOUND", `${label} not found`);
+    }
+    throw err;
+  }
+  return row;
 }
 
 /**

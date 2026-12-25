@@ -12,6 +12,7 @@ import type { AppEnv } from "./app-env";
 import { mcpApp } from "./mcp";
 import { context, notFound, onError, principal, rateLimit, requireAuth } from "./middleware";
 import { registerAcl } from "./routes/acl";
+import { registerApiKeys } from "./routes/api-keys";
 import { registerAuth } from "./routes/auth";
 import { registerBoards } from "./routes/boards";
 import { registerHealth } from "./routes/health";
@@ -19,6 +20,7 @@ import { registerCapabilities, registerMe } from "./routes/meta";
 import { registerShareLinks } from "./routes/share-links";
 import { registerTickets } from "./routes/tickets";
 import { registerTurn } from "./routes/turn";
+import { registerWebhooks } from "./routes/webhooks";
 import { registerWorkspaces } from "./routes/workspaces";
 
 const MAX_BODY_BYTES = 1_048_576; // 1 MiB
@@ -72,6 +74,8 @@ export function createApp(): Hono<AppEnv> {
   registerShareLinks(app);
   registerTickets(app);
   registerTurn(app);
+  registerApiKeys(app);
+  registerWebhooks(app);
 
   return app;
 }
