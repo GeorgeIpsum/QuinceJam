@@ -13,6 +13,8 @@ import { mcpApp } from "./mcp";
 import { context, notFound, onError, principal, rateLimit, requireAuth } from "./middleware";
 import { registerAuth } from "./routes/auth";
 import { registerHealth } from "./routes/health";
+import { registerCapabilities, registerMe } from "./routes/meta";
+import { registerWorkspaces } from "./routes/workspaces";
 
 const MAX_BODY_BYTES = 1_048_576; // 1 MiB
 
@@ -47,6 +49,7 @@ export function createApp(): Hono<AppEnv> {
     }),
   );
   registerHealth(app);
+  registerCapabilities(app);
   app.use("/auth/*", rateLimit("auth"));
 
   // Routes above this line open no database client and have no `c.var.db` or `c.var.auth`.
@@ -56,6 +59,9 @@ export function createApp(): Hono<AppEnv> {
   for (const path of ["/v1/*", "/mcp/*"]) app.use(path, principal(), rateLimit("api"));
   app.use("/mcp/*", requireAuth({ scopes: ["mcp"] }));
   app.route("/mcp", mcpApp);
+
+  registerMe(app);
+  registerWorkspaces(app);
 
   return app;
 }
