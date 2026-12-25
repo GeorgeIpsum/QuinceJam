@@ -26,7 +26,7 @@ export function registerAdmin(app: Hono<AppEnv>): void {
   app.get(
     "/v1/admin/boards/:boardId/stats",
     op({ operationId: "adminBoardStats", tag: TAG, ok: { status: 200, schema: BoardStatsSchema } }),
-    requireAuth(),
+    requireAuth({ scopes: ["workspace:admin"] }),
     validate("param", BoardParamSchema),
     async (c) => {
       const { boardId } = c.req.valid("param");
@@ -62,7 +62,7 @@ export function registerAdmin(app: Hono<AppEnv>): void {
       tag: TAG,
       ok: { status: 200, schema: MeterStatsSchema },
     }),
-    requireAuth(),
+    requireAuth({ scopes: ["workspace:admin"] }),
     validate("param", WorkspaceParamSchema),
     async (c) => {
       const { workspaceId } = await requireWorkspace(c, c.req.valid("param").workspaceId, "owner");
@@ -88,7 +88,7 @@ export function registerAdmin(app: Hono<AppEnv>): void {
   app.post(
     "/v1/admin/workspaces/:workspaceId/meter/invalidate",
     op({ operationId: "adminWorkspaceMeterInvalidate", tag: TAG, ok: { status: 204 } }),
-    requireAuth(),
+    requireAuth({ scopes: ["workspace:admin"] }),
     validate("param", WorkspaceParamSchema),
     async (c) => {
       const { workspaceId } = await requireWorkspace(c, c.req.valid("param").workspaceId, "owner");

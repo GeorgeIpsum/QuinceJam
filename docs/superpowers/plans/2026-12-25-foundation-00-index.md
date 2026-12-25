@@ -1456,9 +1456,9 @@ All under `/auth`, described in `spec/openapi.json` by Better Auth's `openAPI()`
 | DELETE | `/v1/webhooks/:webhookId` | admin, scope `workspace:admin` | | 204 | `webhooksDelete` | |
 | GET | `/v1/webhooks/:webhookId/deliveries` | admin, scope `workspace:admin` | | `WebhookDeliveryList` | `webhookDeliveriesList` | |
 | POST | `/v1/webhooks/:webhookId/ping` | admin, scope `workspace:admin` | | `WebhookDelivery` | `webhooksPing` | |
-| GET | `/v1/admin/boards/:boardId/stats` | owner | | `BoardStats` | `adminBoardStats` | |
-| GET | `/v1/admin/workspaces/:workspaceId/meter` | owner | | `MeterStats` | `adminWorkspaceMeter` | |
-| POST | `/v1/admin/workspaces/:workspaceId/meter/invalidate` | owner | | 204 | `adminWorkspaceMeterInvalidate` | |
+| GET | `/v1/admin/boards/:boardId/stats` | owner, scope `workspace:admin` | | `BoardStats` | `adminBoardStats` | |
+| GET | `/v1/admin/workspaces/:workspaceId/meter` | owner, scope `workspace:admin` | | `MeterStats` | `adminWorkspaceMeter` | |
+| POST | `/v1/admin/workspaces/:workspaceId/meter/invalidate` | owner, scope `workspace:admin` | | 204 | `adminWorkspaceMeterInvalidate` | |
 | GET | `/openapi.json` | public | | OpenAPI 3.1 document | | |
 | POST | `/mcp` | user, scope `mcp` | MCP Streamable HTTP, stateless (5.13); other methods 405 with `Allow: POST` | | | |
 | GET | `/internal/outbox` | header `X-QJ-Internal-Token`; registered only when `QJ_OUTBOX === "1"` and `QJ_ENV !== "production"`; hidden from OpenAPI | query `to` | the stored `MessengerSendInput` JSON, or 404 | | |

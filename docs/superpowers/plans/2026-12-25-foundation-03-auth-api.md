@@ -1931,9 +1931,9 @@ git commit -m "feat(api): api keys and webhook management"
 
 | Route | Chain | Notes |
 |---|---|---|
-| GET `/v1/admin/boards/:boardId/stats` `adminBoardStats` | `requireAuth()` | workspace owner |
-| GET `/v1/admin/workspaces/:workspaceId/meter` `adminWorkspaceMeter` | `requireAuth()` | owner |
-| POST `/v1/admin/workspaces/:workspaceId/meter/invalidate` `adminWorkspaceMeterInvalidate` | `requireAuth()` | 204; owner |
+| GET `/v1/admin/boards/:boardId/stats` `adminBoardStats` | `requireAuth({ scopes: ["workspace:admin"] })` | workspace owner |
+| GET `/v1/admin/workspaces/:workspaceId/meter` `adminWorkspaceMeter` | `requireAuth({ scopes: ["workspace:admin"] })` | owner |
+| POST `/v1/admin/workspaces/:workspaceId/meter/invalidate` `adminWorkspaceMeterInvalidate` | `requireAuth({ scopes: ["workspace:admin"] })` | 204; owner |
 | GET `/internal/outbox` | none | hidden from OpenAPI; registered before `context()` |
 
 - [ ] **Step 1: Write the failing test**

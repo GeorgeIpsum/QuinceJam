@@ -1,8 +1,8 @@
-import { makeMember } from "@quincejam/db/testing";
+import { makeApiKey, makeMember } from "@quincejam/db/testing";
 import { getFakeCalls } from "@quincejam/protocol/testing";
 import { uuidv7 } from "uuidv7";
 import { beforeEach, expect, it } from "vitest";
-import { api, audits, reset, signIn, testDb } from "./helpers";
+import { api, audits, bearer, reset, signIn, testDb } from "./helpers";
 
 beforeEach(() => reset());
 
@@ -33,6 +33,32 @@ it("owner-only stats come from the Durable Objects in snake_case", async () => {
       .map((c) => c.args),
   ).toEqual([[{ workspaceId: u.workspaceId }]]);
   expect(audits()).toEqual(["board.create", "meter.invalidate"]);
+});
+it("lets an API key use the admin routes only with the workspace:admin scope", async () => {
+  const u = await signIn();
+  const owner = { workspaceId: u.workspaceId, userId: u.userId };
+  const board = (await api.post("/v1/boards", { title: "T" }, u.headers)).json;
+  const stats = `/v1/admin/boards/${board.id}/stats`;
+  const meter = `/v1/admin/workspaces/${u.workspaceId}/meter`;
+  const invalidated = () => getFakeCalls().filter((c) => c.method === "invalidate").length;
+  const call = async (scopes: string[]) => {
+    const { key } = await makeApiKey(testDb(), { ...owner, scopes });
+    return [
+      await api.get(stats, bearer(key)),
+      await api.get(meter, bearer(key)),
+      await api.post(`${meter}/invalidate`, undefined, bearer(key)),
+    ];
+  };
+  for (const res of await call(["boards:read", "boards:write", "mcp"])) {
+    expect([res.status, res.json]).toMatchObject([
+      403,
+      { code: "FORBIDDEN", details: { required: ["workspace:admin"] } },
+    ]);
+  }
+  expect([invalidated(), audits()]).toEqual([0, ["board.create"]]);
+
+  expect((await call(["workspace:admin"])).map((res) => res.status)).toEqual([200, 200, 204]);
+  expect([invalidated(), audits()]).toEqual([1, ["board.create", "meter.invalidate"]]);
 });
 it("the outbox returns the last message for a recipient, only with the token, never in production", async () => {
   const email = `out-${uuidv7()}@example.test`;
