@@ -8,25 +8,36 @@ import {
 } from "@quincejam/auth";
 import { apiKeys, boards, shareLinks } from "@quincejam/db";
 import { SHARE_PASSWORD_HEADER, SHARE_TOKEN_HEADER } from "@quincejam/protocol/constants";
-import { QjError } from "@quincejam/protocol/errors";
+import { isQjError, QjError } from "@quincejam/protocol/errors";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../app-env";
 import { defer } from "./context";
+import { limitRefusal, limitSharePassword } from "./rate-limit";
 
 type SharedBoard = { workspaceId: string; shareLink: NonNullable<Principal["shareLink"]> };
 
 /**
  * Sets `c.var.principal` from an API key, a session or a share-link token; `null` without any of
- * them. A credential that is present but not valid is an error, not `null`. Needs `context()`.
+ * them. A credential that is present but not valid is an error, not `null`, and counts against
+ * the budget of the caller's IP. Needs `context()`.
  */
 export function principal(): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const caller = await authenticate(c);
-    const shared = await resolveShareLink(c);
-    c.set("principal", shared ? withShareLink(caller, shared) : caller);
+    try {
+      c.set("principal", await resolvePrincipal(c));
+    } catch (err) {
+      if (isQjError(err) && err.code !== "RATE_LIMITED") await limitRefusal(c);
+      throw err;
+    }
     await next();
   };
+}
+
+async function resolvePrincipal(c: Context<AppEnv>): Promise<Principal | null> {
+  const caller = await authenticate(c);
+  const shared = await resolveShareLink(c);
+  return shared ? withShareLink(caller, shared) : caller;
 }
 
 async function authenticate(c: Context<AppEnv>): Promise<Principal | null> {
@@ -111,6 +122,7 @@ async function resolveShareLink(c: Context<AppEnv>): Promise<SharedBoard | null>
   const { link, workspaceId } = found;
   if (link.passwordHash !== null) {
     const password = c.req.header(SHARE_PASSWORD_HEADER);
+    if (password) await limitSharePassword(c, link.id);
     if (!password || !(await verifySharePassword(password, link.passwordHash))) {
       throw new QjError("SHARE_LINK_PASSWORD_REQUIRED", "This share link needs its password");
     }

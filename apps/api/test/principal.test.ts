@@ -14,6 +14,27 @@ import { api, bearer, guest, probe, reset, rl, signIn, testDb } from "./helpers"
 const who = probe((app) => app.get("/p", rateLimit("api"), (c) => c.json(c.var.principal)));
 beforeEach(() => reset());
 
+/** Allows `limit` calls per key, with no time window. */
+function countingLimiter(limit: number): RateLimit {
+  const counts = new Map<string, number>();
+  return {
+    async limit({ key }) {
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return { success: count <= limit };
+    },
+  };
+}
+
+/**
+ * Miniflare clears every bucket when the wall-clock minute changes. Waits for the next minute when
+ * less than `needMs` of this one is left.
+ */
+async function rateLimitWindow(needMs: number): Promise<void> {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < needMs) await new Promise((resolve) => setTimeout(resolve, left + 100));
+}
+
 it("resolves a bearer session; no credentials is null", async () => {
   const u = await signIn();
   expect((await who("/p", { headers: u.headers })).json).toEqual({
@@ -124,6 +145,42 @@ it("resolves share-link tokens from the query or the header, with the link passw
   ]);
   expect((await withPassword("open sesame")).json.type).toBe("share_link");
 });
+it("limits refused credentials by IP and password guesses by link and IP", async () => {
+  const u = await signIn();
+  const board = await makeBoard(testDb(), { workspaceId: u.workspaceId, createdBy: u.userId });
+  const locked = await makeShareLink(testDb(), {
+    boardId: board.id,
+    createdBy: u.userId,
+    passwordHash: await hashSharePassword("open sesame"),
+  });
+  const { key } = await makeApiKey(testDb(), { workspaceId: u.workspaceId, userId: u.userId });
+  const tampered = `${key.slice(0, -1)}${key.endsWith("0") ? "1" : "0"}`;
+  const limited = { RL_API_FREE: countingLimiter(3) };
+  const from = async (ip: string, headers: Record<string, string>) =>
+    (await who("/p", { headers: { ...headers, "CF-Connecting-IP": ip }, env: limited })).status;
+  const four = async (ip: string, headers: Record<string, string>) => {
+    const statuses: number[] = [];
+    for (let i = 0; i < 4; i++) statuses.push(await from(ip, headers));
+    return statuses;
+  };
+  const guess = (password: string) => ({
+    "X-QJ-Share-Token": locked.token,
+    "X-QJ-Share-Password": password,
+  });
+
+  expect(await four("203.0.113.60", guess("wrong one"))).toEqual([401, 401, 401, 429]);
+  expect(await from("203.0.113.60", guess("open sesame"))).toBe(429);
+  // A session has its own budget, which must not reveal the right password after the refusals.
+  const signedIn = (password: string) => ({ ...u.headers, ...guess(password) });
+  expect(await four("203.0.113.61", signedIn("wrong one"))).toEqual([401, 401, 401, 429]);
+  expect(await from("203.0.113.61", signedIn("open sesame"))).toBe(429);
+  expect(await from("203.0.113.62", signedIn("open sesame"))).toBe(200);
+
+  expect(await four("203.0.113.63", bearer(tampered))).toEqual([401, 401, 401, 429]);
+  expect(await four("203.0.113.64", { "X-QJ-Share-Token": "A".repeat(43) })).toEqual([
+    401, 401, 401, 429,
+  ]);
+});
 it("picks the limiter by api.rpm_tier, answers 429 when denied, and counts api.requests_per_day for keys only", async () => {
   const [u, pro] = [await signIn(), await signIn()];
   const { key } = await makeApiKey(testDb(), { workspaceId: u.workspaceId, userId: u.userId });
@@ -153,6 +210,7 @@ it("picks the limiter by api.rpm_tier, answers 429 when denied, and counts api.r
   ]);
 });
 it("limiter budgets match spec section 7 and /auth sits behind RL_AUTH", async () => {
+  await rateLimitWindow(5_000);
   const budget = async (binding: RateLimit, key: string) => {
     let n = 0;
     while (n < 5000 && (await binding.limit({ key })).success) n++;

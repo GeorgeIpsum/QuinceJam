@@ -36,6 +36,19 @@ export function forgetTier(workspaceId: string): void {
   tiers.delete(workspaceId);
 }
 
+/** Charges a request that `principal()` refuses to its IP: it never reaches `rateLimit("api")`. */
+export async function limitRefusal(c: Context<AppEnv>): Promise<void> {
+  await consume(c.env.RL_API_FREE, ipKey(c));
+}
+
+/**
+ * Charges one password attempt on a share link. Call it before the password is checked: a caller
+ * past the budget must get the same answer for a right and a wrong password.
+ */
+export async function limitSharePassword(c: Context<AppEnv>, shareLinkId: string): Promise<void> {
+  await consume(c.env.RL_API_FREE, `sp:${shareLinkId}:${ipKey(c)}`);
+}
+
 async function consume(limiter: RateLimit, key: string): Promise<void> {
   const { success } = await limiter.limit({ key });
   if (!success) throw new QjError("RATE_LIMITED", "Too many requests");
