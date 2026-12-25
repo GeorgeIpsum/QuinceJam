@@ -242,3 +242,16 @@ it("ships the fixed development secrets of index 4.8", () => {
   );
   expect(readText("apps/rt/.dev.vars.example")).toBe(`${ticket}${internal}`);
 });
+
+it("cache is one deployment bound to the turbo bucket under the upstream names", () => {
+  const c = readJsonc("apps/cache/wrangler.jsonc");
+  expect(c.name).toBe("qj-cache");
+  expect(c.env).toBeUndefined();
+  expect(c.compatibility_date).toBe("2026-07-30");
+  expect(c.compatibility_flags).toEqual(["nodejs_compat"]);
+  expect(c.observability).toEqual({ enabled: true, head_sampling_rate: 1 });
+  expect(c.routes).toEqual([{ pattern: "cache.quincejam.com", custom_domain: true }]);
+  expect(c.r2_buckets).toEqual([{ binding: "R2_STORE", bucket_name: "qj-turbo-cache" }]);
+  expect(c.vars).toEqual({ QJ_RUNTIME: "cloudflare", BUCKET_OBJECT_EXPIRATION_HOURS: 720 });
+  expect(c.triggers).toEqual({ crons: ["0 3 * * *"] });
+});

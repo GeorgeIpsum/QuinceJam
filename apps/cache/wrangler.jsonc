@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // One deployment serves every environment: no env blocks, deployed with a plain `wrangler deploy`.
+  "name": "qj-cache",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "routes": [{ "pattern": "cache.quincejam.com", "custom_domain": true }],
+  "triggers": { "crons": ["0 3 * * *"] },
+  "vars": { "QJ_RUNTIME": "cloudflare", "BUCKET_OBJECT_EXPIRATION_HOURS": 720 },
+  "r2_buckets": [{ "binding": "R2_STORE", "bucket_name": "qj-turbo-cache" }]
+}
