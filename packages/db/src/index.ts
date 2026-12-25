@@ -14,6 +14,7 @@ export * from "./client";
 export { seedPlans } from "./plans";
 export * from "./schema";
 export * as schema from "./schema";
+export { type RecordUsageInput, recordUsage } from "./usage";
 
 /** The tables the Better Auth Drizzle adapter works on. */
 export const authSchema = {

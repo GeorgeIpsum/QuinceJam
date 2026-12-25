@@ -43,6 +43,13 @@
       "when": 1798226120367,
       "tag": "0005_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798226207394,
+      "tag": "0006_usage_events",
+      "breakpoints": true
     }
   ]
 }
