@@ -12,6 +12,7 @@ import {
 export { type RecordAuditInput, recordAudit } from "./audit";
 export * from "./client";
 export { seedPlans } from "./plans";
+export { type RlsContext, withWorkspace } from "./rls";
 export * from "./schema";
 export * as schema from "./schema";
 export { type RecordUsageInput, recordUsage } from "./usage";
