@@ -27,12 +27,17 @@ function countingLimiter(limit: number): RateLimit {
 }
 
 /**
- * Miniflare clears every bucket when the wall-clock minute changes. Waits for the next minute when
- * less than `needMs` of this one is left.
+ * Miniflare clears every bucket when the wall-clock minute changes, and that clock belongs to another
+ * Worker, so no test can hold it. Runs `measure` again until one run began and ended in the same
+ * minute: no bucket was cleared under that one, however long it took. Every run gets its number,
+ * for keys that no earlier run has spent.
  */
-async function rateLimitWindow(needMs: number): Promise<void> {
-  const left = 60_000 - (Date.now() % 60_000);
-  if (left < needMs) await new Promise((resolve) => setTimeout(resolve, left + 100));
+async function inOneWindow<T>(measure: (run: number) => Promise<T>): Promise<T> {
+  for (let run = 0; ; run++) {
+    const minute = Math.floor(Date.now() / 60_000);
+    const result = await measure(run);
+    if (Math.floor(Date.now() / 60_000) === minute) return result;
+  }
 }
 
 it("resolves a bearer session; no credentials is null", async () => {
@@ -239,26 +244,29 @@ it("picks the limiter by api.rpm_tier, answers 429 when denied, and counts api.r
   ]);
 });
 it("limiter budgets match spec section 7 and /auth sits behind RL_AUTH", async () => {
-  await rateLimitWindow(5_000);
   const budget = async (binding: RateLimit, key: string) => {
     let n = 0;
     while (n < 5000 && (await binding.limit({ key })).success) n++;
     return n;
   };
-  expect([
-    await budget(env.RL_AUTH, "ip:203.0.113.50"),
-    await budget(env.RL_API_FREE, "t:free"),
-    await budget(env.RL_API_PRO, "t:pro"),
-  ]).toEqual([20, 300, 3000]);
+  expect(await inOneWindow((run) => budget(env.RL_API_FREE, `t:free:${run}`))).toBe(300);
+  expect(await inOneWindow((run) => budget(env.RL_API_PRO, `t:pro:${run}`))).toBe(3000);
   const real = (ip: string) =>
     createApp().request(
       "http://api.test/auth/get-session",
       { headers: { "CF-Connecting-IP": ip } },
       env,
     ); // real bindings
-  expect([(await real("203.0.113.50")).status, (await real("203.0.113.51")).status]).toEqual([
-    429, 200,
-  ]);
+  expect(
+    await inOneWindow(async (run) => {
+      const [spent, unused] = [`198.51.100.${run}`, `192.0.2.${run}`];
+      return [
+        await budget(env.RL_AUTH, `ip:${spent}`),
+        (await real(spent)).status,
+        (await real(unused)).status,
+      ];
+    }),
+  ).toEqual([20, 429, 200]);
   await api.get("/auth/get-session");
   expect(rl.auth).toEqual(["ip:203.0.113.9"]);
 });

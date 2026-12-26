@@ -46,6 +46,12 @@ export class TestSocket {
     if (found) throw new Error(`Expected no ${t} frame, got ${JSON.stringify(found)}`);
   }
 
+  /** How many frames of type t have arrived and are still unconsumed. */
+  count(t: Frame["t"]): number {
+    if (this.#failure) throw this.#failure;
+    return this.#frames.filter((frame) => frame.t === t).length;
+  }
+
   waitClosed(timeoutMs = 2000): Promise<{ code: number; reason: string }> {
     return this.#until("the socket to close", timeoutMs, () => this.closed ?? undefined);
   }

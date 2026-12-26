@@ -8,7 +8,7 @@ import { uuidv7 } from "uuidv7";
 import { afterEach, expect, it, vi } from "vitest";
 import { loadEntitlementInputs } from "../src/meter/load";
 import { periodStart } from "../src/meter/period";
-import { alarmIn, meterDo, settled, sqlAll } from "./helpers/room";
+import { alarmIn, clockOf, expectAlarm, meterDo, settled, sqlAll } from "./helpers/room";
 
 const clients: { close(): Promise<void> }[] = [];
 afterEach(async () => {
@@ -111,19 +111,20 @@ it("daily features use today's UTC key; static caps are not counted; flags answe
   const { ws, meter } = await seed();
   const f = (feature: string, delta: number) =>
     meter.check({ workspaceId: ws.id, feature: feature as never, delta });
+  // Midnight UTC may pass while the check runs, so its day is the one before it or the one after.
+  const utcDay = () => new Date().toISOString().slice(0, 10);
+  const days = [utcDay()];
   expect(await f("api.requests_per_day", 1)).toEqual({ ok: true, used: 1, limit: 10_000 });
+  days.push(utcDay());
   expect(await f("board.max_bytes", 1)).toEqual({ ok: true, used: 0, limit: 10_485_760 });
   expect(await f("board.max_bytes", 10_485_761)).toEqual({ ok: false, used: 0, limit: 10_485_760 });
   expect(await f("sharelinks.enabled", 1)).toEqual({ ok: true, used: 0, limit: null });
   expect(await f("sharelinks.password", 1)).toEqual({ ok: false, used: 0, limit: null });
-  expect(await counters(ws.id)).toEqual([
-    {
-      feature_key: "api.requests_per_day",
-      period_start: new Date().toISOString().slice(0, 10),
-      qty: 1,
-      dirty: 1,
-    },
+  const counted = await counters(ws.id);
+  expect(counted).toEqual([
+    { feature_key: "api.requests_per_day", period_start: expect.any(String), qty: 1, dirty: 1 },
   ]);
+  expect(days).toContain(counted[0]?.period_start);
 });
 
 it("a subscription selects the plan and null limits always pass", async () => {
@@ -167,10 +168,9 @@ it("overrides apply after invalidate(), per workspace and per user", async () =>
 
 it("the 60 s alarm writes absolute values to usage_counters and clears itself when clean", async () => {
   const { db, ws, meter, boards } = await seed();
+  const before = await clockOf(meterDo(ws.id));
   await meter.check({ ...boards, delta: 2 });
-  const ms = await alarmIn(meterDo(ws.id));
-  expect(ms).toBeGreaterThan(55_000);
-  expect(ms).toBeLessThanOrEqual(60_000);
+  await expectAlarm(meterDo(ws.id), 60_000, before);
   await runInDurableObject(meterDo(ws.id), (_i, s) => {
     s.storage.sql.exec(
       "INSERT INTO counters (feature_key, period_start, qty, dirty) VALUES ('api.requests_per_day', '2000-01-01', 5, 0)",
@@ -274,8 +274,9 @@ it("a check that lands during a flush stays dirty; a failed flush re-arms (Revie
       throw new Error("down");
     };
   });
+  const before = await clockOf(meterDo(ws.id));
   await runDurableObjectAlarm(meterDo(ws.id));
-  expect(await alarmIn(meterDo(ws.id))).toBeGreaterThan(55_000);
+  await expectAlarm(meterDo(ws.id), 60_000, before);
   expect((await counters(ws.id))[0]).toMatchObject({ qty: 2, dirty: 1 });
 });
 

@@ -8,19 +8,29 @@ import type { BoardRoom } from "../src/board/room";
 import { newBucket } from "../src/ws/bucket";
 import { attachmentOf } from "../src/ws/sockets";
 import { edit, newDoc, textOf } from "./helpers/loro";
-import { alarmIn, boardDo, open, sqlAll, ticket } from "./helpers/room";
+import {
+  alarmIn,
+  boardDo,
+  bucketOf,
+  clockOf,
+  expectAlarm,
+  NEVER,
+  open,
+  setBucket,
+  sqlAll,
+  ticket,
+} from "./helpers/room";
 
 it("relays Loro updates between two clients in both directions and arms a 2 s flush", async () => {
   const id = uuidv7();
   const [a, b] = [await open(id), await open(id)];
   const docA = newDoc(1);
   const u1 = edit(docA, "hello");
+  const before = await clockOf(boardDo(id));
   a.send(frame.update(u1));
   expect(textOf([(await b.next("update")).bytes])).toBe("hello");
   await a.none("update"); // no echo, no ack
-  const ms = await alarmIn(boardDo(id));
-  expect(ms).toBeGreaterThan(1_000);
-  expect(ms).toBeLessThanOrEqual(2_000);
+  await expectAlarm(boardDo(id), 2_000, before);
   const docB = newDoc(2);
   docB.import(u1);
   b.send(frame.update(edit(docB, " world")));
@@ -148,12 +158,31 @@ it("closes with 1009 over 1 MiB and accepts exactly 1 MiB", async () => {
   expect((await a.waitClosed()).code).toBe(1009);
 });
 
-it("closes with 1008 after the token bucket is empty", async () => {
+it("admits the 120 frames of a full bucket and closes with 1008 on the next", async () => {
   const id = uuidv7();
-  const a = await open(id, { role: "viewer" });
+  const cid = uuidv7();
+  const [a, b] = [await open(id, { cid, role: "viewer" }), await open(id)];
+  // The tokens stay as the upgrade left them and only the refill stops. With the refill running
+  // the outcome would depend on the speed of the machine: handled 6 ms apart, even 400 frames
+  // never empty the bucket. The refill itself is covered in policy-bucket.test.ts.
+  await setBucket(boardDo(id), cid, (bucket) => ({ ...bucket, at: NEVER }));
   const p = frame.presence("c", 1);
-  for (let i = 0; i < 400; i++) a.send(p);
-  expect((await a.waitClosed()).code).toBe(1008);
+  for (let i = 0; i < 121; i++) a.send(p);
+  expect(await a.waitClosed()).toEqual({ code: 1008, reason: "rate limit" });
+  await b.next("leave"); // sent after everything that was relayed
+  expect(b.count("presence")).toBe(120);
+});
+
+it("refills an empty bucket by the clock: after a second the socket is let in again", async () => {
+  const id = uuidv7();
+  const cid = uuidv7();
+  const [a, b] = [await open(id, { cid, role: "viewer" }), await open(id)];
+  // A second or more refills all 120 tokens, so more time than that changes nothing.
+  await setBucket(boardDo(id), cid, () => ({ t: 0, at: Date.now() - 1_000 }));
+  a.send(frame.presence("c", 1));
+  await b.next("presence");
+  expect(a.closed).toBeNull();
+  expect((await bucketOf(boardDo(id), cid)).t).toBe(119);
 });
 
 it("malformed input is a non-fatal BAD_FRAME (Review Focus 5)", async () => {
@@ -204,8 +233,9 @@ it("ignores messages after each of its own closes, while the client has not answ
   const update = () => frame.update(edit(newDoc(1), "x")).slice().buffer;
   const closes: Record<string, (room: BoardRoom, ws: WebSocket, id: string) => Promise<unknown>> = {
     "1008": async (room, ws) => {
-      const presence = frame.presence("own", 1).slice().buffer;
-      for (let i = 0; i < 400; i++) await room.webSocketMessage(ws, presence);
+      // Empty and never refilled, so the next message is refused however late it is handled.
+      ws.serializeAttachment({ ...attachmentOf(ws), bucket: { t: 0, at: NEVER } });
+      await room.webSocketMessage(ws, frame.presence("own", 1).slice().buffer);
       // A refilled bucket must not let the client back in.
       ws.serializeAttachment({ ...attachmentOf(ws), bucket: newBucket(Date.now()) });
     },

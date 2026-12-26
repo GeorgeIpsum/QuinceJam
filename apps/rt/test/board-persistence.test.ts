@@ -6,7 +6,16 @@ import { boardRoomStub } from "@quincejam/protocol/rpc";
 import { uuidv7 } from "uuidv7";
 import { expect, it, vi } from "vitest";
 import { edit, newDoc, since, textOf } from "./helpers/loro";
-import { alarmIn, boardDo, open, sqlAll, ticket, upgrade } from "./helpers/room";
+import {
+  alarmIn,
+  boardDo,
+  clockOf,
+  expectAlarm,
+  open,
+  sqlAll,
+  ticket,
+  upgrade,
+} from "./helpers/room";
 import { captureEvents } from "./helpers/spies";
 
 const key = (id: string, seq: number) => `boards/${id}/snap/${seq}.loro`;
@@ -269,12 +278,12 @@ it("keeps the snapshot in SQLite and retries when the blob put fails (Review Foc
   });
   a.send(frame.update(edit(newDoc(1), "hello")));
   await vi.waitFor(async () => expect(await alarmIn(boardDo(id))).not.toBeNull());
+  const before = await clockOf(boardDo(id));
   a.close();
   await vi.waitFor(async () =>
     expect(await sqlAll(boardDo(id), "SELECT count(*) AS n FROM snapshot")).toEqual([{ n: 1 }]),
   );
-  await vi.waitFor(async () => expect(await alarmIn(boardDo(id))).toBeGreaterThan(20_000)); // retry armed BLOB_RETRY_MS out
-  expect(await alarmIn(boardDo(id))).toBeLessThanOrEqual(30_000);
+  await vi.waitFor(() => expectAlarm(boardDo(id), 30_000, before)); // retry armed BLOB_RETRY_MS out
   expect(events).toEqual([]);
   expect((await metaOf(id)).snapshot_key).toBeUndefined();
   expect(await blobs.head(key(id, 1))).toBeNull();
@@ -334,12 +343,13 @@ it("keeps flushing edits to SQLite within 2 s while the blob store is down", asy
   const [a, b] = [await open(id), await open(id, { role: "viewer" })];
   a.send(frame.update(edit(d, "one")));
   await b.next("update");
+  const before = await clockOf(boardDo(id));
   await runInDurableObject(boardDo(id), async (i, state) => {
     vi.spyOn(i.blobs, "put").mockRejectedValue(new Error("down"));
     await state.storage.deleteAlarm();
     await expect(i.snapshotNow()).rejects.toMatchObject({ code: "UPSTREAM_FAILED" });
   });
-  expect(await alarmIn(boardDo(id))).toBeGreaterThan(20_000); // retried without a further edit
+  await expectAlarm(boardDo(id), 30_000, before); // retried without a further edit
   a.send(frame.update(edit(d, " two")));
   await b.next("update");
   await vi.waitFor(async () => expect(await alarmIn(boardDo(id))).toBeLessThanOrEqual(2_000));
@@ -359,6 +369,7 @@ it("an edit during an outage is flushed without trying the upload again before i
   const [a, b] = [await open(id), await open(id, { role: "viewer" })];
   a.send(frame.update(edit(d, "one")));
   await b.next("update");
+  const before = await clockOf(boardDo(id));
   const put = await runInDurableObject(boardDo(id), async (i) => {
     const spy = vi.spyOn(i.blobs, "put").mockRejectedValue(new Error("down"));
     await expect(i.snapshotNow()).rejects.toMatchObject({ code: "UPSTREAM_FAILED" });
@@ -376,9 +387,8 @@ it("an edit during an outage is flushed without trying the upload again before i
     expect(await runDurableObjectAlarm(boardDo(id))).toBe(true);
     expect((await rows(id)).at(-1)?.seq).toBe(seq);
     expect(put).toHaveBeenCalledTimes(1);
-    // The alarm goes back to what is left of the 30 s.
-    expect(await alarmIn(boardDo(id))).toBeGreaterThan(20_000);
-    expect(await alarmIn(boardDo(id))).toBeLessThanOrEqual(30_000);
+    // The alarm goes back to what is left of the 30 s since the upload failed.
+    await expectAlarm(boardDo(id), 30_000, before);
   }
 
   await skipUploadBackoff(id);
