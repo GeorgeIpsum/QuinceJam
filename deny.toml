@@ -1,0 +1,19 @@
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html).
+# CI runs `cargo deny --locked check advisories`: the RustSec advisories that
+# match a crate version in Cargo.lock. Only this section is used; the bans,
+# licenses and sources checks are not run.
+
+[advisories]
+# A vulnerability fails the check wherever the crate sits in the dependency tree.
+# An unsound or unmaintained crate fails it when a workspace crate depends on
+# that crate directly. Deeper ones are reported by `unsound = "all"` and
+# `unmaintained = "all"`; today those are crates that loro 1.17.1 requires, and
+# no version of them without the advisory satisfies its requirements.
+unsound = "workspace"
+unmaintained = "workspace"
+# A version in Cargo.lock that its author has yanked fails the check.
+yanked = "deny"
+# An entry needs the reason it does not apply and is removed once a fixed
+# version exists. Format:
+#   { id = "RUSTSEC-0000-0000", reason = "why the advisory does not apply here" }
+ignore = []

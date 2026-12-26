@@ -1,35 +1,243 @@
-import { expect, it } from "vitest";
-import { readYaml } from "./helpers";
+import { describe, expect, it } from "vitest";
+import { readText, readYaml } from "./helpers";
 
-it("ci.yml installs the three toolchains and runs lint, check, test and build", () => {
-  const wf = readYaml(".github/workflows/ci.yml");
-  expect(Object.keys(wf.on).sort()).toEqual(["pull_request", "push"]);
-  expect(wf.on.push.branches).toEqual(["main"]);
-  const steps: { uses?: string; run?: string; if?: string; with?: Record<string, string> }[] =
-    wf.jobs.verify.steps;
-  const uses = steps.map((s) => s.uses ?? "");
-  for (const action of [
-    "actions/checkout@",
-    "pnpm/action-setup@",
-    "actions/setup-node@",
-    "actions/setup-go@",
-    "Swatinem/rust-cache@",
-  ]) {
-    expect(uses.some((u) => u.startsWith(action))).toBe(true);
-  }
-  expect(steps.find((s) => s.uses?.startsWith("actions/setup-node@"))?.with).toMatchObject({
-    "node-version-file": ".node-version",
-    cache: "pnpm",
+type Step = {
+  name?: string;
+  uses?: string;
+  run?: string;
+  if?: string;
+  env?: Record<string, string | number>;
+  with?: Record<string, string | number | boolean>;
+};
+type Job = {
+  name?: string;
+  "runs-on": string;
+  "timeout-minutes"?: number;
+  permissions?: unknown;
+  services?: Record<string, { image: string }>;
+  container?: string | { image: string };
+  steps: Step[];
+};
+
+const CI = ".github/workflows/ci.yml";
+const wf = readYaml(CI);
+const jobs: Record<string, Job> = wf.jobs;
+const allSteps = Object.values(jobs).flatMap((job) => job.steps);
+const stepsOf = (job: string) => jobs[job]?.steps ?? [];
+const runsOf = (job: string) => stepsOf(job).map((s) => s.run ?? "");
+const named = (job: string, name: string) => stepsOf(job).find((s) => s.name === name);
+
+describe("ci.yml", () => {
+  it("runs on pull requests and on pushes to main", () => {
+    expect(Object.keys(wf.on).sort()).toEqual(["pull_request", "push"]);
+    expect(wf.on.push.branches).toEqual(["main"]);
+    // pull_request_target and workflow_run would run with secrets on code from a fork.
+    expect(readText(CI)).not.toMatch(/pull_request_target|workflow_run/);
   });
-  expect(steps.find((s) => s.uses?.startsWith("actions/setup-go@"))?.with).toMatchObject({
-    "go-version-file": "go.work",
+
+  it("cancels superseded pull request runs and never a run on main", () => {
+    expect(wf.concurrency).toEqual({
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression
+      group: "ci-${{ github.ref }}",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression
+      "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    });
   });
-  const runs = steps.map((s) => s.run ?? "");
-  expect(runs).toContain("rustup toolchain install");
-  expect(runs).toContain("pnpm install --frozen-lockfile");
-  expect(runs).toContain("pnpm turbo run lint check test build");
-  expect(steps.find((s) => s.run === "pnpm db:up")?.if).toBe("hashFiles('dev/compose.yml') != ''");
-  expect(runs.indexOf("pnpm db:up")).toBeLessThan(
-    runs.indexOf("pnpm turbo run lint check test build"),
-  );
+
+  it("gives the token read access to the contents and nothing else, in every job", () => {
+    expect(wf.permissions).toEqual({ contents: "read" });
+    for (const [id, job] of Object.entries(jobs)) expect(job.permissions, id).toBeUndefined();
+    expect(readText(CI)).not.toMatch(/secrets\./);
+  });
+
+  it("has four jobs whose names are their ids, each with a timeout", () => {
+    // The names are the status checks a ruleset requires: renaming one un-requires it.
+    expect(Object.keys(jobs)).toEqual(["verify", "deps", "workflows", "secrets"]);
+    for (const [id, job] of Object.entries(jobs)) {
+      expect(job.name, id).toBe(id);
+      expect(job["runs-on"], id).toBe("ubuntu-latest");
+      expect(job["timeout-minutes"], id).toBeTypeOf("number");
+      expect(job["timeout-minutes"], id).toBeLessThanOrEqual(30);
+    }
+  });
+
+  it("checks out first in every job and leaves no credentials behind", () => {
+    for (const [id, job] of Object.entries(jobs)) {
+      expect(job.steps[0]?.uses, id).toMatch(/^actions\/checkout@/);
+    }
+    const checkouts = allSteps.filter((s) => s.uses?.startsWith("actions/checkout@"));
+    expect(checkouts).toHaveLength(Object.keys(jobs).length);
+    for (const checkout of checkouts) expect(checkout.with?.["persist-credentials"]).toBe(false);
+  });
+
+  it("references every action at a full release tag that actions.lock pins to a commit", () => {
+    const uses = [...new Set(allSteps.flatMap((s) => (s.uses ? [s.uses] : [])))];
+    for (const use of uses) {
+      // A major tag (v7), a branch or a docker reference would move under the workflow.
+      expect(use).toMatch(/^[\w.-]+\/[\w.-]+@(verify\/)?v\d+\.\d+\.\d+$/);
+    }
+    const lock = readYaml(".github/workflows/actions.lock");
+    const locked = uses.map((use) => use.toLowerCase()).sort();
+    expect([...lock.workflows[CI]].sort()).toEqual(locked);
+    for (const use of locked) {
+      expect(lock.dependencies[use]?.ref, use).toBe(use.slice(use.indexOf("@") + 1));
+    }
+    // Transitive actions of composite actions are locked as well.
+    for (const [key, dependency] of Object.entries<{ commit: string }>(lock.dependencies)) {
+      expect(dependency.commit, key).toMatch(/^sha1-[0-9a-f]{40}$/);
+    }
+    expect(readText(".github/workflows/actions.lock")).toMatch(
+      /^# This file is machine-generated by `gh actions-lock`\.$/m,
+    );
+  });
+
+  it("pins by digest any image a job would run", () => {
+    for (const [id, job] of Object.entries(jobs)) {
+      const images = [
+        ...Object.values(job.services ?? {}).map((service) => service.image),
+        ...(job.container
+          ? [typeof job.container === "string" ? job.container : job.container.image]
+          : []),
+      ];
+      for (const image of images) expect(image, id).toMatch(/@sha256:[0-9a-f]{64}$/);
+    }
+  });
+
+  it("puts no expression in a script and checks every download against a SHA-256", () => {
+    for (const step of allSteps) {
+      // An expression in a script is expanded before the shell parses it.
+      expect(step.run ?? "", step.name).not.toContain("${{");
+      if (!/\b(curl|wget)\b/.test(step.run ?? "")) continue;
+      const env = Object.entries(step.env ?? {});
+      const [version] = env.filter(([key]) => key.endsWith("_VERSION"));
+      const [sum] = env.filter(([key]) => key.endsWith("_SHA256"));
+      expect(String(version?.[1]), step.name).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(String(sum?.[1]), step.name).toMatch(/^[0-9a-f]{64}$/);
+      const script = (step.run ?? "").split("\n");
+      const check = script.findIndex(
+        (line) => line.includes(`\${${sum?.[0]}}`) && line.includes("| sha256sum -c -"),
+      );
+      expect(script[0], step.name).toBe("set -euo pipefail");
+      expect(check, step.name).toBeGreaterThan(script.findIndex((line) => /\bcurl\b/.test(line)));
+      expect(check, step.name).toBeLessThan(script.findIndex((line) => line.startsWith("tar ")));
+    }
+  });
+});
+
+describe("the verify job", () => {
+  it("installs the three toolchains and runs lint, check, test and build", () => {
+    const steps = stepsOf("verify");
+    const uses = steps.map((s) => s.uses ?? "");
+    for (const action of [
+      "actions/checkout@",
+      "pnpm/action-setup@",
+      "actions/setup-node@",
+      "actions/setup-go@",
+      "Swatinem/rust-cache@",
+    ]) {
+      expect(uses.some((u) => u.startsWith(action))).toBe(true);
+    }
+    expect(steps.find((s) => s.uses?.startsWith("actions/setup-node@"))?.with).toMatchObject({
+      "node-version-file": ".node-version",
+      cache: "pnpm",
+    });
+    expect(steps.find((s) => s.uses?.startsWith("actions/setup-go@"))?.with).toMatchObject({
+      "go-version-file": "go.work",
+    });
+    const runs = runsOf("verify");
+    expect(runs).toContain("rustup toolchain install");
+    expect(runs).toContain("pnpm install --frozen-lockfile");
+    expect(runs).toContain("pnpm turbo run lint check test build");
+    expect(steps.find((s) => s.run === "pnpm db:up")?.if).toBe(
+      "hashFiles('dev/compose.yml') != ''",
+    );
+    expect(runs.indexOf("pnpm db:up")).toBeLessThan(
+      runs.indexOf("pnpm turbo run lint check test build"),
+    );
+  });
+});
+
+describe("the deps job", () => {
+  it("audits the production npm dependencies without installing them", () => {
+    const runs = runsOf("deps");
+    expect(runs).toContain("pnpm audit --prod --audit-level high");
+    expect(runs.some((run) => /pnpm install/.test(run))).toBe(false);
+  });
+
+  it("verifies and tidies every Go module, then scans it on the Go of go.work", () => {
+    const steps = stepsOf("deps");
+    expect(steps.find((s) => s.uses?.startsWith("actions/setup-go@"))?.with).toMatchObject({
+      "go-version-file": "go.work",
+    });
+    const modules = named("deps", "Go modules are verified and tidy")?.run ?? "";
+    expect(modules).toContain("for dir in $(go list -m -f '{{.Dir}}'); do");
+    expect(modules).toContain("GOWORK=off go mod verify && GOWORK=off go mod tidy -diff");
+    const scan = named("deps", "govulncheck");
+    expect(String(scan?.env?.GOVULNCHECK_VERSION)).toMatch(/^v\d+\.\d+\.\d+$/);
+    const script = (scan?.run ?? "").split("\n");
+    const build = script.findIndex((line) =>
+      line.endsWith(
+        // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
+        'GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"',
+      ),
+    );
+    const local = script.indexOf("export GOTOOLCHAIN=local");
+    const run = script.findIndex((line) => line.includes('govulncheck" -C "$dir" ./...'));
+    // Scanning under the toolchain that built the scanner would report on a standard
+    // library the modules are not built with.
+    expect(build).toBeGreaterThan(-1);
+    expect(local).toBeGreaterThan(build);
+    expect(run).toBeGreaterThan(local);
+  });
+
+  it("checks Cargo.lock against the RustSec advisories with deny.toml", () => {
+    const step = named("deps", "No RustSec advisory matches Cargo.lock");
+    expect(step?.run).toContain('"$RUNNER_TEMP/cargo-deny" --locked check advisories');
+    const deny = readText("deny.toml");
+    expect(deny).toMatch(/^\[advisories\]$/m);
+    expect(deny).toMatch(/^unsound = "(workspace|all)"$/m);
+    expect(deny).toMatch(/^unmaintained = "(workspace|all)"$/m);
+    expect(deny).toMatch(/^yanked = "deny"$/m);
+    // Every ignored advisory carries its reason.
+    const ignore = deny.slice(deny.search(/^ignore = \[/m));
+    for (const entry of ignore.matchAll(/RUSTSEC-\d{4}-\d{4}/g)) {
+      const line = ignore.split("\n").find((l) => l.includes(entry[0])) ?? "";
+      expect(line, entry[0]).toMatch(/\{ id = "RUSTSEC-\d{4}-\d{4}", reason = "\S[^"]{20,}"/);
+    }
+  });
+});
+
+describe("the workflows job", () => {
+  it("runs actionlint, zizmor as a pedant and the lockfile check", () => {
+    expect(named("workflows", "actionlint")?.run).toContain('"$RUNNER_TEMP/actionlint" -color');
+    const zizmor = named("workflows", "zizmor");
+    expect(zizmor?.uses).toMatch(/^zizmorcore\/zizmor-action@/);
+    expect(zizmor?.with).toMatchObject({ persona: "pedantic", "advanced-security": false });
+    expect(String(zizmor?.with?.version)).toMatch(/^\d+\.\d+\.\d+$/);
+    // Nothing lowers the bar: no minimum severity or confidence, and online audits stay on.
+    for (const input of ["min-severity", "min-confidence", "online-audits", "config"]) {
+      expect(zizmor?.with?.[input], input).toBeUndefined();
+    }
+    const lock = named("workflows", "actions.lock is in sync");
+    expect(lock?.uses).toMatch(/^github\/gh-actions-lock@verify\//);
+    expect(lock?.with?.args).toBe("--verify --fail-on-warning");
+  });
+
+  it("gives a reason above every zizmor ignore", () => {
+    expect(readYaml(".github/zizmor.yml").rules).toBeTypeOf("object");
+    const lines = readText(".github/zizmor.yml").split("\n");
+    lines.forEach((line, i) => {
+      if (!/^\s+- \S+\.ya?ml(:\d+)*$/.test(line)) return;
+      expect(lines[i - 1] ?? "", line).toMatch(/^\s+# \S/);
+    });
+  });
+});
+
+describe("the secrets job", () => {
+  it("scans the whole history with gitleaks", () => {
+    expect(stepsOf("secrets")[0]?.with).toMatchObject({ "fetch-depth": 0 });
+    expect(named("secrets", "gitleaks")?.run).toContain(
+      '"$RUNNER_TEMP/gitleaks" git --no-banner --redact .',
+    );
+  });
 });
