@@ -137,6 +137,7 @@ pnpm turbo run lint check test build
   - `packageManager` in `package.json`, together with `pnpmVersion` in the devcontainer.
   - The Go version in `go.work`, in the three `go.mod` files and in the devcontainer.
   - The `pnpm.overrides` pair in `package.json`, which must equal the catalog versions of `workerd` and `miniflare`.
+  - The three `miniflare>` entries of `pnpm.overrides`. Miniflare 4 requires `sharp`, `undici` and `ws` at exact versions that have high advisories; the entries replace them with patched versions of the same release lines. Raise an entry when `pnpm audit` reports its package again, and delete all three with the move to Miniflare 5.
   - The base image of the devcontainer.
 - The Rust toolchain follows the stable channel (`rust-toolchain.toml`) and is not pinned to a version. Crate versions are pinned by `Cargo.lock`.
 

@@ -39,7 +39,10 @@
   "pnpm": {
     "overrides": {
       "workerd": "1.20260730.1",
-      "miniflare": "4.20260730.0"
+      "miniflare": "4.20260730.0",
+      "miniflare>sharp": "0.35.6",
+      "miniflare>undici": "7.30.5",
+      "miniflare>ws": "8.23.4"
     }
   }
 }

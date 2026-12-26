@@ -35,11 +35,27 @@ describe("root package.json", () => {
     });
   });
 
-  it("forces the workerd pair and leaves every other pnpm setting to pnpm-workspace.yaml", () => {
+  it("forces the workerd pair, patches what Miniflare 4 pins and leaves every other pnpm setting to pnpm-workspace.yaml", () => {
     // Build-script approvals live in allowBuilds, so that there is one list and it is strict.
     expect(pkg.pnpm).toEqual({
-      overrides: { workerd: "1.20260730.1", miniflare: "4.20260730.0" },
+      overrides: {
+        workerd: "1.20260730.1",
+        miniflare: "4.20260730.0",
+        // Miniflare 4.20260730.0 is the last 4.x and requires sharp 0.35.2, undici 7.28.0 and
+        // ws 8.21.0 exactly, each with a high advisory. These are the patched versions of the
+        // same release lines; they go away with the move to Miniflare 5.
+        "miniflare>sharp": "0.35.6",
+        "miniflare>undici": "7.30.5",
+        "miniflare>ws": "8.23.4",
+      },
     });
+    const lock = readText("pnpm-lock.yaml");
+    for (const patched of ["sharp@0.35.6", "undici@7.30.5", "ws@8.23.4"]) {
+      expect(lock, patched).toContain(`\n  ${patched}:\n`);
+    }
+    for (const vulnerable of ["sharp@0.35.2", "undici@7.28.0", "ws@8.21.0"]) {
+      expect(lock, vulnerable).not.toContain(`\n  ${vulnerable}:\n`);
+    }
   });
 
   it("takes every version from the catalog", () => {
