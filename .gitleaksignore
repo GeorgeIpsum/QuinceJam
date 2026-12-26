@@ -1,0 +1,4 @@
+# Fingerprints of reviewed false positives, one per line, each under a comment
+# line that gives the reason. Format: <commit>:<file>:<rule-id>:<line>
+# No entry yet: the false positives found so far are fixed test values, which
+# .gitleaks.toml allowlists by exact value.
