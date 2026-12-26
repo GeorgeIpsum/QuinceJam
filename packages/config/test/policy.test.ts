@@ -139,16 +139,24 @@ describe(".github/dependabot.yml", () => {
       for (const image of pulled) expect(image, f).toMatch(PINNED);
     }
     for (const f of composeFiles) {
-      const services: Record<string, { image?: string; build?: unknown }> = readYaml(f).services;
+      type Build = string | { context?: string; dockerfile?: string };
+      const services: Record<string, { image?: string; build?: Build }> = readYaml(f).services;
+      // An image a service of this file builds is the project's own: no digest exists before
+      // the build, and its Dockerfile is checked above.
+      const built = Object.values(services).flatMap((s) => (s.build && s.image ? [s.image] : []));
       for (const [name, service] of Object.entries(services)) {
         if (service.build) {
-          // Built here: the image line names the result, and the Dockerfile is checked above.
-          const context = typeof service.build === "string" ? service.build : ".";
-          expect(dockerfiles, `${f}: ${name}`).toContain(
-            join(dirname(f), context, "Dockerfile").replaceAll("\\", "/"),
+          const build =
+            typeof service.build === "string" ? { context: service.build } : service.build;
+          const dockerfile = join(
+            dirname(f),
+            build.context ?? ".",
+            build.dockerfile ?? "Dockerfile",
           );
+          expect(dockerfiles, `${f}: ${name}`).toContain(dockerfile.replaceAll("\\", "/"));
           continue;
         }
+        if (service.image && built.includes(service.image)) continue;
         // `${VAR:-default}`: the default is what runs unless the operator chooses another image.
         const image = (service.image ?? "").replace(/^\$\{[^}:]+:-([^}]+)\}$/, "$1");
         expect(image, `${f}: ${name}`).toMatch(PINNED);
@@ -226,7 +234,7 @@ describe("security policy files", () => {
     const template = readText(".github/PULL_REQUEST_TEMPLATE.md");
     for (const phrase of [
       "pnpm turbo run lint check test build",
-      "pnpm gen",
+      "pnpm turbo run gen",
       "spec/openapi.json",
       "allowBuilds",
       "gh actions-lock",
@@ -251,9 +259,74 @@ describe("security policy files", () => {
       "CONTRIBUTING.md",
       "deny.toml",
       "pnpm-workspace.yaml",
+      "docs/repository-settings.md",
+      ".devcontainer/post-create.sh",
     ]) {
       expect(readText(file), file).not.toContain("\u2014");
     }
+  });
+});
+
+describe("docs/repository-settings.md", () => {
+  const SETTINGS = "docs/repository-settings.md";
+  const doc = readText(SETTINGS);
+  // The JSON body of a write command, found by the text it starts with.
+  const body = (start: string) => {
+    const line = doc.split("\n").find((l) => l.trim().startsWith(start));
+    expect(line, start).toBeDefined();
+    return JSON.parse((line ?? "{}").trim());
+  };
+  const listed = (label: string) => {
+    const line = doc.split("\n").find((l) => l.trim().startsWith(`- ${label}:`)) ?? "";
+    return [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+  };
+
+  it("requires the jobs of ci.yml as status checks, by their names", () => {
+    const jobs = Object.keys(readYaml(".github/workflows/ci.yml").jobs);
+    const ruleset = body('{"name":"main-pull-requests"');
+    const checks = ruleset.rules.find((r: { type: string }) => r.type === "required_status_checks");
+    expect(
+      checks.parameters.required_status_checks.map((c: { context: string }) => c.context),
+    ).toEqual(jobs);
+    expect(listed("Required status checks")).toEqual(jobs);
+    expect(ruleset.rules.map((r: { type: string }) => r.type)).toContain("pull_request");
+    expect(ruleset.enforcement).toBe("active");
+    expect(ruleset.conditions.ref_name.include).toEqual(["~DEFAULT_BRANCH"]);
+  });
+
+  it("allows every locked action that GitHub does not own, and nothing wider", () => {
+    const lock = readYaml(".github/workflows/actions.lock");
+    const foreign = [
+      ...new Set(
+        Object.keys(lock.dependencies)
+          .map((key) => key.slice(0, key.indexOf("@")))
+          .filter((repo) => !/^(actions|github)\//.test(repo)),
+      ),
+    ].sort();
+    const allowed = body('{"github_owned_allowed"');
+    expect(allowed.github_owned_allowed).toBe(true);
+    expect(allowed.verified_allowed).toBe(false);
+    const patterns: string[] = allowed.patterns_allowed;
+    // One repository per pattern, at any ref: a locked dependency is matched by its commit.
+    for (const pattern of patterns) expect(pattern).toMatch(/^[\w.-]+\/[\w.-]+@\*$/);
+    expect(patterns.map((p) => p.replace(/@\*$/, "").toLowerCase()).sort()).toEqual(foreign);
+    expect(listed("Allowed patterns")).toEqual(patterns);
+  });
+
+  it("gives a read-back command for every setting of gates A and B", () => {
+    const gates = doc.slice(doc.indexOf("## Gate A"), doc.indexOf("## Gate C"));
+    const items = gates.split(/\n(?=- \[[ x]\] \*\*)/).slice(1);
+    expect(items.length).toBeGreaterThanOrEqual(11);
+    for (const item of items) {
+      expect(item, item.slice(0, 40)).toMatch(/\n {2}- Read: `gh api /);
+    }
+    // Nothing here is run by anyone but the owner.
+    expect(doc).toContain("**The owner runs the write commands.**");
+  });
+
+  it("is where CONTRIBUTING.md and ci.yml send the reader for what GitHub enforces", () => {
+    expect(readText("CONTRIBUTING.md")).toContain(`[${SETTINGS}](${SETTINGS})`);
+    expect(readText(".github/workflows/ci.yml")).toContain(SETTINGS);
   });
 });
 
