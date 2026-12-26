@@ -1,6 +1,8 @@
 name: quincejam-dev
 services:
   postgres:
+    # Built from dev/postgres/Dockerfile, whose base image is pinned by digest.
+    # The image line only names the local result.
     build: ./postgres
     image: quincejam-postgres:18
     command: postgres -c shared_preload_libraries=pg_stat_statements
@@ -18,7 +20,7 @@ services:
       timeout: 3s
       retries: 30
   minio:
-    image: ${QJ_MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z}
+    image: ${QJ_MINIO_IMAGE:-pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372}
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minioadmin

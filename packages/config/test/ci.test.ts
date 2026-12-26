@@ -92,7 +92,9 @@ describe("ci.yml", () => {
     );
   });
 
-  it("pins by digest any image a job would run", () => {
+  // The images that `pnpm db:up` builds and starts are pinned in dev/postgres/Dockerfile and
+  // dev/compose.yml; policy.test.ts checks every tracked Dockerfile and compose file.
+  it("pins by digest any service or container image of a job", () => {
     for (const [id, job] of Object.entries(jobs)) {
       const images = [
         ...Object.values(job.services ?? {}).map((service) => service.image),

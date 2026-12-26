@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { exists, readText, readYaml, repoRoot } from "./helpers";
 
@@ -74,21 +74,59 @@ describe(".github/dependabot.yml", () => {
     }
   });
 
+  // A source archive has no index to list: the two tests below then check nothing.
+  const tracked = exists(".git")
+    ? execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
+        .split("\n")
+        .filter(Boolean)
+    : [];
+  // The file names Dependabot's docker and docker-compose fetchers match.
+  const dockerfiles = tracked.filter((f) => /(^|\/)[^/]*(dockerfile|containerfile)[^/]*$/i.test(f));
+  const composeFiles = tracked.filter((f) => /(^|\/)(docker-)?compose[^/]*\.ya?ml$/i.test(f));
+
   it("lists the directory of every tracked Dockerfile and compose file", () => {
-    if (!exists(".git")) return; // a source archive has no index to list
-    const tracked = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
-      .split("\n")
-      .filter(Boolean);
+    if (!exists(".git")) return;
     const dir = (file: string) => (dirname(file) === "." ? "/" : `/${dirname(file)}`);
-    // The file names Dependabot's docker and docker-compose fetchers match.
-    const dockerfiles = tracked.filter((f) =>
-      /(^|\/)[^/]*(dockerfile|containerfile)[^/]*$/i.test(f),
-    );
-    const composeFiles = tracked.filter((f) => /(^|\/)(docker-)?compose[^/]*\.ya?ml$/i.test(f));
     expect(dockerfiles).toContain("dev/postgres/Dockerfile");
     expect(composeFiles).toContain("dev/compose.yml");
     for (const f of dockerfiles) expect(dirsOf("docker"), f).toContain(dir(f));
     for (const f of composeFiles) expect(dirsOf("docker-compose"), f).toContain(dir(f));
+  });
+
+  it("finds every image of a tracked Dockerfile or compose file pinned by tag and digest", () => {
+    if (!exists(".git")) return;
+    // The tag says which release it is; the digest is what gets pulled, so a tag that moves
+    // changes nothing until a commit changes the digest.
+    const PINNED = /^[^\s@:]+(:\d+)?(\/[^\s@:]+)*:[\w][\w.-]*@sha256:[0-9a-f]{64}$/;
+    for (const f of dockerfiles) {
+      const lines = readText(f).split("\n");
+      const froms = lines.filter((line) => /^FROM\s/i.test(line));
+      expect(froms.length, f).toBeGreaterThan(0);
+      const stages = froms.flatMap((line) => line.match(/\sAS\s+(\S+)\s*$/i)?.[1] ?? []);
+      const local = (image: string) =>
+        image === "scratch" || stages.includes(image) || /^\d+$/.test(image);
+      const pulled = [
+        ...froms.map((line) => line.split(/\s+/).filter((word) => !word.startsWith("--"))[1] ?? ""),
+        ...lines.flatMap((line) => [...line.matchAll(/--from=(\S+)/g)].map((m) => m[1] ?? "")),
+      ].filter((image) => !local(image));
+      for (const image of pulled) expect(image, f).toMatch(PINNED);
+    }
+    for (const f of composeFiles) {
+      const services: Record<string, { image?: string; build?: unknown }> = readYaml(f).services;
+      for (const [name, service] of Object.entries(services)) {
+        if (service.build) {
+          // Built here: the image line names the result, and the Dockerfile is checked above.
+          const context = typeof service.build === "string" ? service.build : ".";
+          expect(dockerfiles, `${f}: ${name}`).toContain(
+            join(dirname(f), context, "Dockerfile").replaceAll("\\", "/"),
+          );
+          continue;
+        }
+        // `${VAR:-default}`: the default is what runs unless the operator chooses another image.
+        const image = (service.image ?? "").replace(/^\$\{[^}:]+:-([^}]+)\}$/, "$1");
+        expect(image, `${f}: ${name}`).toMatch(PINNED);
+      }
+    }
   });
 });
 

@@ -77,6 +77,13 @@ describe("devcontainer", () => {
     expect([...script.matchAll(/_SHA256=/g)]).toHaveLength(4); // two archives, two architectures
   });
 
+  it("pins the base image by tag and digest", () => {
+    // Dependabot's devcontainers ecosystem updates features only: this one is bumped by hand.
+    expect(dc.image).toMatch(
+      /^mcr\.microsoft\.com\/devcontainers\/base:ubuntu-24\.04@sha256:[0-9a-f]{64}$/,
+    );
+  });
+
   it("keeps the container's pnpm store out of git and locks every feature", () => {
     expect(readText(".gitignore").split("\n")).toContain(".pnpm-store/");
     const lock = readJson(".devcontainer/devcontainer-lock.json");

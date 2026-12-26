@@ -139,7 +139,7 @@ Every version below exists in its registry (checked 2026-12-25). Each is the hig
 | Turborepo | 2.11.17 (exact, no caret) | catalog |
 | Rust | `channel = "stable"`, target `wasm32-unknown-unknown` | `rust-toolchain.toml` |
 | Go | `go 1.26.12`, an exact patch release (D25). No `toolchain` line. No pinned dependency declares more, so `go get` and `go mod tidy` leave the line alone | `go.work` and every `go.mod` |
-| Postgres | 18 (`postgres:18` base image; Neon Postgres 18 in the cloud) | `dev/postgres/Dockerfile`, compose |
+| Postgres | 18 (base image `postgres:18.7@sha256:<digest>`, tag and digest together; Neon Postgres 18 in the cloud) | `dev/postgres/Dockerfile`, compose |
 | wrangler | 4.116.0 | catalog |
 | miniflare | 4.20260730.0 | catalog |
 | workerd | 1.20260730.1 | catalog and `pnpm.overrides` |
@@ -1611,7 +1611,7 @@ Inside tests: `import { env, exports } from "cloudflare:workers"` (the `env` and
 
 ### 8.2 Postgres for tests and development (Plan 02)
 
-- `dev/postgres/Dockerfile`: `FROM postgres:18`, then `apt-get install -y postgresql-18-partman postgresql-18-pgvector`. Verified on 2026-12-25: `postgres:18` (18.7) ships neither extension, and the PGDG repository inside the image offers `postgresql-18-partman` 5.5.1 and `postgresql-18-pgvector` 1.0.0.
+- `dev/postgres/Dockerfile`: `FROM postgres:18.7@sha256:<digest>` (tag and digest together; Dependabot moves both), then `apt-get install -y postgresql-18-partman postgresql-18-pgvector`. Verified on 2026-12-25: `postgres:18` (18.7) ships neither extension, and the PGDG repository inside the image offers `postgresql-18-partman` 5.5.1 and `postgresql-18-pgvector` 1.0.0.
 - `dev/compose.yml` service `postgres`: `build: ./postgres`, `image: quincejam-postgres:18`, `command: postgres -c shared_preload_libraries=pg_stat_statements`, `POSTGRES_USER=qj`, `POSTGRES_PASSWORD=qj`, `POSTGRES_DB=quincejam`, port `127.0.0.1:54329:5432`, a healthcheck. A second service `minio` (ports 9000, 9001) is optional for development.
 - Development URL: `postgres://qj:qj@127.0.0.1:54329/quincejam`. Test admin URL: `TEST_DATABASE_URL`, default `postgres://qj:qj@127.0.0.1:54329/postgres`.
 - `@quincejam/db/testing/global-setup` (vitest `globalSetup`): fails fast with "run pnpm db:up" when Postgres is unreachable; creates database `qj_test_<random>`, applies all migrations, calls `seedPlans`, `provide("databaseUrl", url)`, and drops the database on teardown. CI runs `pnpm db:up` before `pnpm test`.
