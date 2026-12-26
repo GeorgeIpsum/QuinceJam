@@ -1,0 +1,190 @@
+import { execFileSync } from "node:child_process";
+import { dirname } from "node:path";
+import { describe, expect, it } from "vitest";
+import { exists, readText, readYaml, repoRoot } from "./helpers";
+
+const ADVISORIES = "https://github.com/GeorgeIpsum/QuinceJam/security/advisories/new";
+
+type Update = {
+  "package-ecosystem": string;
+  directory?: string;
+  directories?: string[];
+  schedule: unknown;
+  cooldown: Record<string, number>;
+  groups: Record<string, { patterns: string[]; "update-types"?: string[] }>;
+};
+
+describe(".github/dependabot.yml", () => {
+  const updates: Update[] = readYaml(".github/dependabot.yml").updates;
+  const SEMVER = ["npm", "cargo", "gomod"]; // the ecosystems whose cooldown takes the semver-* keys
+  const dirsOf = (ecosystem: string) =>
+    updates
+      .filter((u) => u["package-ecosystem"] === ecosystem)
+      .flatMap((u) => u.directories ?? [u.directory]);
+
+  it("watches every ecosystem of the repository from the directory of its manifest", () => {
+    expect(updates.map((u) => `${u["package-ecosystem"]} ${u.directory}`).sort()).toEqual([
+      "cargo /",
+      "devcontainers /",
+      "docker /dev/postgres",
+      "docker-compose /dev",
+      "github-actions /",
+      "gomod /",
+      "npm /",
+    ]);
+    for (const manifest of [
+      "Cargo.lock",
+      ".devcontainer/devcontainer.json",
+      "dev/postgres/Dockerfile",
+      "dev/compose.yml",
+      ".github/workflows/ci.yml",
+      "go.work", // Dependabot reads the workspace file and updates every module it lists
+      "pnpm-lock.yaml",
+    ]) {
+      expect(exists(manifest), manifest).toBe(true);
+    }
+  });
+
+  it("checks weekly and proposes a version only after 7 days, 14 for a major", () => {
+    for (const u of updates) {
+      const ecosystem = u["package-ecosystem"];
+      expect(u.schedule, ecosystem).toEqual({ interval: "weekly" });
+      expect(u.cooldown, ecosystem).toEqual(
+        SEMVER.includes(ecosystem)
+          ? {
+              "default-days": 7,
+              "semver-major-days": 14,
+              "semver-minor-days": 7,
+              "semver-patch-days": 7,
+            }
+          : { "default-days": 7 },
+      );
+    }
+  });
+
+  it("groups all updates of an ecosystem, and only minor and patch where versions are SemVer", () => {
+    for (const u of updates) {
+      const ecosystem = u["package-ecosystem"];
+      const groups = Object.values(u.groups);
+      expect(groups, ecosystem).toHaveLength(1);
+      expect(groups[0]?.patterns, ecosystem).toEqual(["*"]);
+      expect(groups[0]?.["update-types"], ecosystem).toEqual(
+        SEMVER.includes(ecosystem) ? ["minor", "patch"] : undefined,
+      );
+    }
+  });
+
+  it("lists the directory of every tracked Dockerfile and compose file", () => {
+    if (!exists(".git")) return; // a source archive has no index to list
+    const tracked = execFileSync("git", ["ls-files"], { cwd: repoRoot, encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean);
+    const dir = (file: string) => (dirname(file) === "." ? "/" : `/${dirname(file)}`);
+    // The file names Dependabot's docker and docker-compose fetchers match.
+    const dockerfiles = tracked.filter((f) =>
+      /(^|\/)[^/]*(dockerfile|containerfile)[^/]*$/i.test(f),
+    );
+    const composeFiles = tracked.filter((f) => /(^|\/)(docker-)?compose[^/]*\.ya?ml$/i.test(f));
+    expect(dockerfiles).toContain("dev/postgres/Dockerfile");
+    expect(composeFiles).toContain("dev/compose.yml");
+    for (const f of dockerfiles) expect(dirsOf("docker"), f).toContain(dir(f));
+    for (const f of composeFiles) expect(dirsOf("docker-compose"), f).toContain(dir(f));
+  });
+});
+
+describe("security policy files", () => {
+  it("send vulnerability reports to the private advisory form", () => {
+    expect(readText("SECURITY.md")).toContain(`<${ADVISORIES}>`);
+    const chooser = readYaml(".github/ISSUE_TEMPLATE/config.yml");
+    expect(chooser.contact_links.map((l: { url: string }) => l.url)).toEqual([ADVISORIES]);
+    expect(readText("CONTRIBUTING.md")).toContain("[SECURITY.md](SECURITY.md)");
+  });
+
+  it("name one owner for every path", () => {
+    const rules = readText(".github/CODEOWNERS")
+      .split("\n")
+      .filter((l) => l !== "" && !l.startsWith("#"));
+    expect(rules).toEqual(["* @GeorgeIpsum"]);
+  });
+
+  it("explain in CONTRIBUTING.md every supply-chain setting of pnpm-workspace.yaml", () => {
+    const doc = readText("CONTRIBUTING.md");
+    const ws = readYaml("pnpm-workspace.yaml");
+    for (const setting of [
+      "minimumReleaseAge",
+      "trustPolicy",
+      "blockExoticSubdeps",
+      "strictDepBuilds",
+      "allowBuilds",
+    ]) {
+      expect(ws[setting], setting).toBeDefined();
+      expect(doc, setting).toContain(`\`${setting}\``);
+    }
+    for (const phrase of [
+      "`minimumReleaseAgeExclude`",
+      "pnpm install --frozen-lockfile",
+      ".github/dependabot.yml",
+      "gh actions-lock",
+      ".gitleaks.toml",
+      ".gitleaksignore",
+      "Commits must be signed",
+    ]) {
+      expect(doc, phrase).toContain(phrase);
+    }
+  });
+
+  it("ask in the pull request template for the gate, the generated files and the action lock", () => {
+    const template = readText(".github/PULL_REQUEST_TEMPLATE.md");
+    for (const phrase of [
+      "pnpm turbo run lint check test build",
+      "pnpm gen",
+      "spec/openapi.json",
+      "allowBuilds",
+      "gh actions-lock",
+      "No secrets",
+    ]) {
+      expect(template, phrase).toContain(phrase);
+    }
+  });
+
+  it("contain no em dash", () => {
+    for (const file of [
+      "SECURITY.md",
+      ".github/PULL_REQUEST_TEMPLATE.md",
+      ".github/ISSUE_TEMPLATE/config.yml",
+      ".github/CODEOWNERS",
+      ".github/dependabot.yml",
+      ".gitleaks.toml",
+      ".gitleaksignore",
+      "pnpm-workspace.yaml",
+    ]) {
+      expect(readText(file), file).not.toContain("\u2014");
+    }
+  });
+});
+
+describe("gitleaks", () => {
+  it("extends the default rules and allowlists by exact value, with the reason", () => {
+    const toml = readText(".gitleaks.toml");
+    expect(toml).toMatch(/^\[extend\]\nuseDefault = true$/m);
+    const allowlists = toml.split("[[allowlists]]").slice(1);
+    for (const block of allowlists) {
+      expect(block).toMatch(/^description = "\S[^"]{40,}"$/m);
+      expect(block).toMatch(/^regexTarget = "secret"$/m);
+      expect(block).toMatch(/^regexes = \['''\^[^']+\$'''(, '''\^[^']+\$''')*\]$/m); // anchored at both ends
+      // A path or commit allowlist would hide a real secret next to the false positive.
+      expect(block).not.toMatch(/^(paths|commits|stopwords) = /m);
+    }
+  });
+
+  it("gives a reason above every ignored fingerprint", () => {
+    const lines = readText(".gitleaksignore")
+      .split("\n")
+      .filter((l) => l !== "");
+    lines.forEach((line, i) => {
+      if (line.startsWith("#")) return;
+      expect(line).toMatch(/^[0-9a-f]{40}:[^:]+:[a-z0-9-]+:\d+$/);
+      expect(lines[i - 1] ?? "", line).toMatch(/^# \S/);
+    });
+  });
+});
