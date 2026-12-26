@@ -35,9 +35,11 @@ describe("root package.json", () => {
     });
   });
 
-  it("forces the workerd pair and allows exactly four install scripts", () => {
-    expect(pkg.pnpm.overrides).toEqual({ workerd: "1.20260730.1", miniflare: "4.20260730.0" });
-    expect(pkg.pnpm.onlyBuiltDependencies).toEqual(["esbuild", "workerd", "lefthook", "wasm-pack"]);
+  it("forces the workerd pair and leaves every other pnpm setting to pnpm-workspace.yaml", () => {
+    // Build-script approvals live in allowBuilds, so that there is one list and it is strict.
+    expect(pkg.pnpm).toEqual({
+      overrides: { workerd: "1.20260730.1", miniflare: "4.20260730.0" },
+    });
   });
 
   it("takes every version from the catalog", () => {
@@ -75,6 +77,52 @@ describe("pnpm-workspace.yaml", () => {
     });
     expect(Object.keys(ws.catalog).length).toBeGreaterThanOrEqual(40);
     for (const v of Object.values(ws.catalog)) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("refuses young versions, trust downgrades, exotic transitive sources and unreviewed build scripts", () => {
+    expect(ws.minimumReleaseAge).toBe(4320); // three days, in minutes
+    expect(ws.trustPolicy).toBe("no-downgrade");
+    expect(ws.blockExoticSubdeps).toBe(true);
+    expect(ws.strictDepBuilds).toBe(true);
+    for (const escapeHatch of [
+      "trustPolicyExclude",
+      "trustPolicyIgnoreAfter",
+      "dangerouslyAllowAllBuilds",
+      "onlyBuiltDependencies",
+      "ignoredBuiltDependencies",
+      "neverBuiltDependencies",
+    ]) {
+      expect(ws[escapeHatch], escapeHatch).toBeUndefined();
+    }
+  });
+
+  it("runs exactly four install scripts, denies the fifth by name and gives a reason for each", () => {
+    expect(ws.allowBuilds).toEqual({
+      esbuild: true,
+      lefthook: true,
+      "msgpackr-extract": false,
+      "wasm-pack": true,
+      workerd: true,
+    });
+    const lines = readText("pnpm-workspace.yaml").split("\n");
+    const start = lines.indexOf("allowBuilds:");
+    const next = lines.findIndex((l, i) => i > start && /^\S/.test(l)); // next top-level line
+    const entries = lines
+      .slice(start + 1, next === -1 ? undefined : next)
+      .map((line, i, block) => ({ line, above: block[i - 1] ?? "" }))
+      .filter(({ line }) => /^ {2}[^#\s]/.test(line));
+    expect(entries).toHaveLength(Object.keys(ws.allowBuilds).length);
+    for (const { line, above } of entries) expect(above, line).toMatch(/^ {2}# \S/);
+  });
+
+  it("exempts from the release-age rule only exact versions that the lockfile holds", () => {
+    const lock = readText("pnpm-lock.yaml");
+    for (const entry of (ws.minimumReleaseAgeExclude ?? []) as string[]) {
+      expect(entry).toMatch(/^(@[a-z0-9-]+\/)?[a-z0-9.-]+@\d+\.\d+\.\d+$/);
+      expect(lock.includes(`\n  ${entry}:\n`) || lock.includes(`\n  '${entry}':\n`), entry).toBe(
+        true,
+      );
+    }
   });
 });
 

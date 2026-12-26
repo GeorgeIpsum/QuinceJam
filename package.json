@@ -40,12 +40,6 @@
     "overrides": {
       "workerd": "1.20260730.1",
       "miniflare": "4.20260730.0"
-    },
-    "onlyBuiltDependencies": [
-      "esbuild",
-      "workerd",
-      "lefthook",
-      "wasm-pack"
-    ]
+    }
   }
 }

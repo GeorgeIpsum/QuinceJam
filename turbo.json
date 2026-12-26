@@ -91,6 +91,7 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-workspace.yaml",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/turbo.json",
         "$TURBO_ROOT$/biome.json",
         "$TURBO_ROOT$/lefthook.yml",
