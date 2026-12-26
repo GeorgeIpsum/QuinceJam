@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import { exists, readText, readYaml, repoRoot } from "./helpers";
@@ -213,5 +213,46 @@ describe("gitleaks", () => {
       expect(line).toMatch(/^[0-9a-f]{40}:[^:]+:[a-z0-9-]+:\d+$/);
       expect(lines[i - 1] ?? "", line).toMatch(/^# \S/);
     });
+  });
+});
+
+describe(".gitignore", () => {
+  // Exit status of `git check-ignore`: 0 when the path is ignored, 1 when it is not.
+  const ignored = (path: string) =>
+    spawnSync("git", ["check-ignore", "--no-index", "--quiet", path], { cwd: repoRoot }).status ===
+    0;
+
+  it("ignores every file that holds secrets, for every Wrangler environment", () => {
+    if (!exists(".git")) return; // a source archive has no repository to ask
+    for (const path of [
+      // Wrangler reads .dev.vars.<environment> as well, and every Worker defines `staging`.
+      "apps/api/.dev.vars",
+      "apps/api/.dev.vars.staging",
+      "apps/api/.dev.vars.production",
+      "apps/web/.env",
+      "apps/web/.env.local",
+      "apps/web/.env.staging",
+      "dev/server.pem",
+      "dev/server.key",
+      "dev/client.p12",
+      "dev/client.pfx",
+      "mise.local.toml",
+    ]) {
+      expect(ignored(path), path).toBe(true);
+    }
+  });
+
+  it("keeps the committed example files", () => {
+    if (!exists(".git")) return;
+    for (const path of [
+      "apps/api/.dev.vars.example",
+      "apps/rt/.dev.vars.example",
+      ".env.example",
+    ]) {
+      expect(ignored(path), path).toBe(false);
+    }
+    const lines = readText(".gitignore").split("\n");
+    // A negation only works after the pattern it narrows.
+    expect(lines.indexOf("!.dev.vars.example")).toBe(lines.indexOf(".dev.vars*") + 1);
   });
 });

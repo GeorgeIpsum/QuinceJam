@@ -145,7 +145,7 @@ pnpm turbo run lint check test build
 
 ## Secrets
 
-Never commit credentials, `.dev.vars` or `.env` files, keys or certificates. `.gitignore` covers them. The committed `.dev.vars.example` files hold fixed development values and nothing else.
+Never commit credentials, `.dev.vars` or `.env` files, keys or certificates. `.gitignore` covers them, including the per-environment files of Wrangler (`.dev.vars.staging`, `.env.staging`); a conformance test checks the rules with `git check-ignore`. The committed `.dev.vars.example` files hold fixed development values and nothing else.
 
 The `secrets` job of CI runs gitleaks over the whole history with `.gitleaks.toml` (locally: `gitleaks git --redact .`). A confirmed false positive is allowlisted there by its exact value, or by its fingerprint in `.gitleaksignore`, in both cases with a comment that gives the reason. GitHub secret scanning and push protection are enabled on the repository.
 
