@@ -14,6 +14,7 @@ Pick one of two ways to get the tools.
 - pnpm, through corepack, so that `pnpm` resolves to the `packageManager` version in `package.json`.
 - Rust, through `rustup`. A Homebrew `rust` formula does not work: it ignores `rust-toolchain.toml` and has no wasm32 target.
 - Go 1.25.
+- `wasm-pack` 0.15.2, installed with Cargo (below).
 - Docker, for the local Postgres and the self-host stack.
 
 Then run once, from the repository root:
@@ -21,10 +22,18 @@ Then run once, from the repository root:
 ```bash
 corepack enable
 rustup toolchain install   # installs what rust-toolchain.toml names
+cargo install wasm-pack --version 0.15.2 --locked
 pnpm install
 ```
 
-`wasm-pack` comes with `pnpm install`.
+`wasm-pack` builds `packages/doc-engine-wasm`. `cargo install` compiles it from crates whose checksums Cargo verifies. Its npm package is not used: that one downloads the binary with no checksum.
+
+During a build, `wasm-pack` downloads two more tools when it does not find them on `PATH`, also with no checksum: the `wasm-bindgen` CLI, at the version of the `wasm-bindgen` crate in `Cargo.lock`, and `wasm-opt` from binaryen. CI puts checked copies of all three on `PATH` and fails if `wasm-pack` downloaded anything. To do the same on a host install:
+
+```bash
+cargo install wasm-bindgen-cli --version 0.2.131 --locked   # the wasm-bindgen version in Cargo.lock
+brew install binaryen                                       # or the binaryen package of your system
+```
 
 ## Run it
 
@@ -127,12 +136,15 @@ pnpm turbo run lint check test build
 ## Dependencies and supply chain
 
 - Every npm version is an exact version in the catalog of `pnpm-workspace.yaml`. A `package.json` says `catalog:` or `workspace:*` and nothing else. The conformance tests in `packages/config/test` pin the catalog entries the design depends on, so a change that moves one of them updates the test in the same pull request.
-- Installs use `pnpm install --frozen-lockfile`. `pnpm-workspace.yaml` refuses versions younger than three days (`minimumReleaseAge`), trust downgrades (`trustPolicy`; there are no exceptions, and adding one needs the maintainer's agreement), non-registry transitive dependencies (`blockExoticSubdeps`) and unreviewed build scripts (`strictDepBuilds`). For an urgent fix, add the exact `name@version` to `minimumReleaseAgeExclude` in the same pull request and say why. A name without a version, or a version the lockfile does not hold, fails the conformance tests. Delete the entry once the version is three days old.
-- A new dependency with a build script must be added to `allowBuilds` in `pnpm-workspace.yaml` with `true` or `false` and a comment line above it that gives the reason. `package.json` holds no build-script setting.
+- Installs use `pnpm install --frozen-lockfile`. When pnpm resolves a version, `pnpm-workspace.yaml` makes it refuse one younger than three days (`minimumReleaseAge`), a trust downgrade (`trustPolicy`) and a transitive dependency that does not come from the registry (`blockExoticSubdeps`). An unreviewed build script fails every install (`strictDepBuilds`).
+- A frozen install resolves nothing, so on pnpm 10 it does not apply those three rules to a version the lockfile already holds, and a lockfile written elsewhere under weaker settings would install. The `deps` job of CI closes that with `pnpm dedupe --check`, which resolves every dependency again under the settings. It also fails when `pnpm dedupe` would change the lockfile: run `pnpm dedupe` and commit the result. (pnpm 11.3 and later verify the lockfile on every install.)
+- The trust policy has one exception, under `trustPolicyExclude` with its reason: `undici-types@6.21.0`, which every `@types/node` 22 requires and which was published without the provenance of earlier versions. Another exception needs the maintainer's agreement.
+- For an urgent fix, add the exact `name@version` to `minimumReleaseAgeExclude` in the same pull request and say why. A name without a version, or a version the lockfile does not hold, fails the conformance tests. Delete the entry once the version is three days old.
+- A new dependency with a build script must be added to `allowBuilds` in `pnpm-workspace.yaml` with `true` or `false` and a comment line above it that gives the reason. `package.json` holds no build-script setting. Only lefthook runs one today, to install the pre-commit hook; esbuild and workerd work without theirs.
 - Dependabot (`.github/dependabot.yml`) checks every week: npm, the Cargo workspace, the Go workspace, the Dockerfile and the compose file under `dev/`, the devcontainer features and the GitHub Actions. It proposes a version once it has been out for 7 days (14 for a major of npm, Cargo or Go) and opens one pull request per ecosystem; for npm, Cargo and Go that pull request holds the minor and patch updates, and each major update comes alone. Security updates do not wait. A Dockerfile or compose file in a directory that file does not list fails the conformance tests: add the directory.
 - Actions are locked in `.github/workflows/actions.lock`. A `uses:` line names a full release tag (`actions/checkout@v7.0.1`), never a major tag or a branch, and the lockfile records the commit behind it. After adding or changing any `uses:` line, run `gh actions-lock` (GitHub CLI extension `github/gh-actions-lock`) and commit the lockfile. Never edit it by hand. Dependabot regenerates the matching lockfile entry in its own pull requests; if one arrives without it, run `gh actions-lock` on that branch.
 - The `workflows` job of CI lints the workflows with actionlint and zizmor (pedantic persona; any finding fails) and checks the lockfile with `gh actions-lock --verify --fail-on-warning`. An ignore goes in `.github/zizmor.yml` with a reason. To run them before pushing: `actionlint`, `uvx zizmor@<the version in ci.yml> --persona pedantic .` and `gh actions-lock --verify`.
-- The `deps` job of CI fails on a known advisory: `pnpm audit --prod --audit-level high` for npm, `govulncheck` for each Go module (after `go mod verify` and `go mod tidy -diff`), and `cargo deny --locked check advisories` for `Cargo.lock`, configured in `deny.toml`. A new advisory turns the job red on every branch until the version is raised; raise it in a commit of its own. An advisory is ignored only when no fixed version exists, by its id and with the reason in a comment: under `auditConfig.ignoreGhsas` in `pnpm-workspace.yaml` or under `ignore` in `deny.toml`. govulncheck has no ignore list; it reports only vulnerabilities the code calls.
+- The `deps` job of CI fails on a known advisory: `pnpm audit --audit-level high` for npm (every dependency, development ones included, because they run on developer machines and in CI), `govulncheck` for each Go module (after `go mod verify` and `go mod tidy -diff`), and `cargo deny --locked check advisories` for `Cargo.lock`, configured in `deny.toml`. A new advisory turns the job red on every branch until the version is raised; raise it in a commit of its own. An advisory is ignored only when no fixed version exists, by its id and with the reason in a comment: under `auditConfig.ignoreGhsas` in `pnpm-workspace.yaml` or under `ignore` in `deny.toml`. govulncheck has no ignore list; it reports only vulnerabilities the code calls.
 - Versions Dependabot does not update, bumped by hand:
   - `.node-version`, together with the Node version in `.devcontainer/devcontainer.json` and `engines.node` in `package.json`.
   - `packageManager` in `package.json`, together with `pnpmVersion` in the devcontainer.
@@ -140,7 +152,8 @@ pnpm turbo run lint check test build
   - The `pnpm.overrides` pair in `package.json`, which must equal the catalog versions of `workerd` and `miniflare`.
   - The three `miniflare>` entries of `pnpm.overrides`. Miniflare 4 requires `sharp`, `undici` and `ws` at exact versions that have high advisories; the entries replace them with patched versions of the same release lines. Raise an entry when `pnpm audit` reports its package again, and delete all three with the move to Miniflare 5.
   - The base image of the devcontainer.
-  - The tools CI downloads, in `.github/workflows/ci.yml`: actionlint, gitleaks and cargo-deny, each with the SHA-256 of its Linux archive (from the checksum file of the release), and the versions of zizmor and govulncheck.
+  - The tools CI downloads, in `.github/workflows/ci.yml`: actionlint, gitleaks, cargo-deny, wasm-pack, wasm-bindgen and binaryen (`wasm-opt`), each with the SHA-256 of its Linux archive (the `digest` of the release asset, `gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | {name, digest}'`), and the versions of zizmor and govulncheck.
+  - `wasm-pack` and `wasm-bindgen` in three places each: the CI step, the `cargo install` lines above and the devcontainer. The `wasm-bindgen` CLI must equal the `wasm-bindgen` crate in `Cargo.lock`; the CI step and a conformance test fail when a crate update leaves it behind. binaryen stays at the release `wasm-pack` would download itself.
 - The Rust toolchain follows the stable channel (`rust-toolchain.toml`) and is not pinned to a version. Crate versions are pinned by `Cargo.lock`.
 
 ## Secrets

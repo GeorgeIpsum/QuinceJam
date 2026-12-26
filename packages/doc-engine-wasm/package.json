@@ -24,7 +24,6 @@
     "@quincejam/config": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "wasm-pack": "catalog:"
+    "vitest": "catalog:"
   }
 }

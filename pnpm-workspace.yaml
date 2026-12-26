@@ -12,7 +12,6 @@ catalog:
   lefthook: 2.3.3
   tsx: 4.23.16
   "@types/node": 22.20.8
-  wasm-pack: 0.15.2
   # cloudflare
   wrangler: 4.116.0
   miniflare: 4.20260730.0
@@ -57,23 +56,29 @@ catalog:
 minimumReleaseAge: 4320
 # Refuse a version whose publish trust level is lower than an earlier version's.
 trustPolicy: no-downgrade
+# The one version that rule would refuse. nodejs/undici published undici-types
+# 6.19.3 to 6.21.0 without the provenance that 6.13.0 to 6.19.2 carry (6.23.0 and
+# later carry it again). Every @types/node 22 requires undici-types ~6.21.0, and
+# 6.21.0 is the only 6.21.x. Delete the entry when @types/node moves off it.
+trustPolicyExclude:
+  - "undici-types@6.21.0"
 # Transitive dependencies may only come from the registry.
 blockExoticSubdeps: true
 # An unreviewed build script fails the install instead of being skipped.
 strictDepBuilds: true
 # Every dependency with a build script is listed, with the reason it runs or does not.
 allowBuilds:
-  # Checks that the platform binary runs and links it in place of the JS launcher.
-  esbuild: true
+  # The platform binary is an optional dependency that the JS launcher finds. The
+  # script only checks it and links it in place of the launcher.
+  esbuild: false
   # Installs the pre-commit hook of lefthook.yml into .git/hooks.
   lefthook: true
   # Optional native decoder of msgpackr. The script tests the prebuilt binary and
   # compiles from source when that fails; msgpackr works without either.
   msgpackr-extract: false
-  # Downloads the wasm-pack binary that builds packages/doc-engine-wasm.
-  wasm-pack: true
-  # Checks that the platform binary runs and links it in place of the JS launcher.
-  workerd: true
+  # The platform binary is an optional dependency that the JS launcher finds. The
+  # script only checks it and links it in place of the launcher.
+  workerd: false
 # Advisories that `pnpm audit` reports and does not fail on. An entry is one
 # advisory that has no fixed version on the release line the lockfile holds,
 # under a comment that says why it does not apply here. Everything else is fixed

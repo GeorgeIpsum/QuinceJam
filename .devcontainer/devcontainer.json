@@ -12,5 +12,5 @@
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
   "forwardPorts": [5173, 8787],
-  "postCreateCommand": "rustup toolchain install && cargo install cargo-watch --locked && curl -LsSf https://astral.sh/uv/install.sh | sh && pnpm install --frozen-lockfile"
+  "postCreateCommand": "bash .devcontainer/post-create.sh"
 }

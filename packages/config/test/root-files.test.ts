@@ -78,7 +78,6 @@ describe("pnpm-workspace.yaml", () => {
       typescript: "5.9.3",
       "@biomejs/biome": "2.6.12",
       lefthook: "2.3.3",
-      "wasm-pack": "0.15.2",
       wrangler: "4.116.0",
       miniflare: "4.20260730.0",
       workerd: "1.20260730.1",
@@ -91,8 +90,12 @@ describe("pnpm-workspace.yaml", () => {
       "loro-crdt": "1.17.1",
       uuidv7: "1.2.1",
     });
-    expect(Object.keys(ws.catalog).length).toBeGreaterThanOrEqual(40);
+    expect(Object.keys(ws.catalog).length).toBeGreaterThanOrEqual(39);
     for (const v of Object.values(ws.catalog)) expect(v).toMatch(/^\d+\.\d+\.\d+$/);
+    // wasm-pack is a Rust tool: `cargo install` builds it from checksummed crates and CI takes a
+    // release archive with a SHA-256. Its npm package downloads the binary with no checksum.
+    expect(ws.catalog["wasm-pack"]).toBeUndefined();
+    expect(readText("pnpm-lock.yaml")).not.toMatch(/^ {2}wasm-pack@/m);
   });
 
   it("refuses young versions, trust downgrades, exotic transitive sources and unreviewed build scripts", () => {
@@ -101,7 +104,6 @@ describe("pnpm-workspace.yaml", () => {
     expect(ws.blockExoticSubdeps).toBe(true);
     expect(ws.strictDepBuilds).toBe(true);
     for (const escapeHatch of [
-      "trustPolicyExclude",
       "trustPolicyIgnoreAfter",
       "dangerouslyAllowAllBuilds",
       "onlyBuiltDependencies",
@@ -112,13 +114,27 @@ describe("pnpm-workspace.yaml", () => {
     }
   });
 
-  it("runs exactly four install scripts, denies the fifth by name and gives a reason for each", () => {
+  it("excepts one version from the trust policy, the one the lockfile cannot avoid", () => {
+    // Every @types/node 22 requires undici-types ~6.21.0; 6.21.0 is the only 6.21.x and was
+    // published without the provenance earlier versions carry.
+    expect(ws.trustPolicyExclude).toEqual(["undici-types@6.21.0"]);
+    const lock = readYaml("pnpm-lock.yaml");
+    const held = Object.keys(lock.packages).filter((k) => k.startsWith("undici-types@"));
+    expect(held).toEqual(["undici-types@6.21.0"]);
+    const dependents = Object.entries<{ dependencies?: Record<string, string> }>(lock.snapshots)
+      .filter(([, snapshot]) => snapshot.dependencies?.["undici-types"] === "6.21.0")
+      .map(([key]) => key.replace(/\(.*$/, ""));
+    expect(dependents).toEqual([`@types/node@${ws.catalog["@types/node"]}`]);
+    const lines = readText("pnpm-workspace.yaml").split("\n");
+    expect(lines[lines.indexOf("trustPolicyExclude:") - 1]).toMatch(/^# \S/);
+  });
+
+  it("runs one install script, denies the other three by name and gives a reason for each", () => {
     expect(ws.allowBuilds).toEqual({
-      esbuild: true,
+      esbuild: false,
       lefthook: true,
       "msgpackr-extract": false,
-      "wasm-pack": true,
-      workerd: true,
+      workerd: false,
     });
     const lines = readText("pnpm-workspace.yaml").split("\n");
     const start = lines.indexOf("allowBuilds:");

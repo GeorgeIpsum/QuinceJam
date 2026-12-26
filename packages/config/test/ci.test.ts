@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readText, readYaml } from "./helpers";
+import { readJson, readText, readYaml } from "./helpers";
 
 type Step = {
   name?: string;
@@ -51,7 +51,8 @@ describe("ci.yml", () => {
   });
 
   it("has four jobs whose names are their ids, each with a timeout", () => {
-    // The names are the status checks a ruleset requires: renaming one un-requires it.
+    // The `main-pull-requests` ruleset of docs/repository-settings.md lists these names as
+    // required status checks: renaming a job un-requires it.
     expect(Object.keys(jobs)).toEqual(["verify", "deps", "workflows", "secrets"]);
     for (const [id, job] of Object.entries(jobs)) {
       expect(job.name, id).toBe(id);
@@ -111,7 +112,8 @@ describe("ci.yml", () => {
       const env = Object.entries(step.env ?? {});
       const [version] = env.filter(([key]) => key.endsWith("_VERSION"));
       const [sum] = env.filter(([key]) => key.endsWith("_SHA256"));
-      expect(String(version?.[1]), step.name).toMatch(/^\d+\.\d+\.\d+$/);
+      // binaryen numbers its releases with one integer (version_130).
+      expect(String(version?.[1]), step.name).toMatch(/^\d+(\.\d+\.\d+)?$/);
       expect(String(sum?.[1]), step.name).toMatch(/^[0-9a-f]{64}$/);
       const script = (step.run ?? "").split("\n");
       const check = script.findIndex(
@@ -155,13 +157,61 @@ describe("the verify job", () => {
       runs.indexOf("pnpm turbo run lint check test build"),
     );
   });
+
+  it("puts checked copies of wasm-pack, wasm-bindgen and wasm-opt on PATH before the build", () => {
+    const steps = stepsOf("verify");
+    const gate = steps.findIndex((s) => s.run === "pnpm turbo run lint check test build");
+    const tools = ["wasm-pack", "wasm-bindgen", "wasm-opt"].map((name) => named("verify", name));
+    for (const tool of tools) {
+      expect(tool?.run, tool?.name).toMatch(/\bcurl\b/); // so the SHA-256 rule above covers it
+      expect(steps.indexOf(tool as Step), tool?.name).toBeLessThan(gate);
+      // Only the one binary leaves the archive, into the directory that goes on PATH.
+      expect(tool?.run, tool?.name).toMatch(
+        new RegExp(`^tar -xzf .* -C "\\$RUNNER_TEMP/wasm-tools" .*/${tool?.name}"$`, "m"),
+      );
+    }
+    expect(named("verify", "wasm-pack")?.run).toContain(
+      'echo "$RUNNER_TEMP/wasm-tools" >> "$GITHUB_PATH"',
+    );
+    expect(named("verify", "wasm-pack")?.env?.WASM_PACK_VERSION).toBe("0.15.2");
+    // wasm-pack uses a wasm-bindgen from PATH only at the version of the crate in Cargo.lock, and
+    // downloads another one, unchecked, at any other. The step refuses that before the build.
+    const locked = readText("Cargo.lock").match(/name = "wasm-bindgen"\nversion = "([^"]+)"/)?.[1];
+    const bindgen = named("verify", "wasm-bindgen");
+    expect(bindgen?.env?.WASM_BINDGEN_VERSION).toBe(locked);
+    expect(bindgen?.run).toContain('if [ "$locked" != "$WASM_BINDGEN_VERSION" ]; then');
+    // The npm package of wasm-pack downloads the binary with no checksum.
+    for (const pkg of ["package.json", "packages/doc-engine-wasm/package.json"]) {
+      const { dependencies, devDependencies } = readJson(pkg);
+      expect({ ...dependencies, ...devDependencies }, pkg).not.toHaveProperty("wasm-pack");
+    }
+  });
+
+  it("fails when wasm-pack downloaded a tool after all", () => {
+    const steps = stepsOf("verify");
+    const guard = named("verify", "wasm-pack downloaded no tool");
+    expect(steps.indexOf(guard as Step)).toBeGreaterThan(
+      steps.findIndex((s) => s.run === "pnpm turbo run lint check test build"),
+    );
+    expect(guard?.if).toBeUndefined();
+    expect(guard?.run).toContain("-name 'wasm-bindgen-*' -o -name 'wasm-opt-*'");
+    expect(guard?.run).toContain("exit 1");
+  });
 });
 
 describe("the deps job", () => {
-  it("audits the production npm dependencies without installing them", () => {
+  it("audits every npm dependency, development ones included, without installing them", () => {
     const runs = runsOf("deps");
-    expect(runs).toContain("pnpm audit --prod --audit-level high");
+    // A development dependency runs on every developer machine and in the verify job.
+    expect(runs).toContain("pnpm audit --audit-level high");
+    expect(runs.some((run) => /pnpm audit.*--prod/.test(run))).toBe(false);
     expect(runs.some((run) => /pnpm install/.test(run))).toBe(false);
+  });
+
+  it("resolves the lockfile again under the supply-chain settings", () => {
+    // A frozen install never applies minimumReleaseAge, trustPolicy or blockExoticSubdeps to a
+    // version the lockfile already holds. `pnpm dedupe --check` resolves everything again.
+    expect(runsOf("deps")).toContain("pnpm dedupe --check");
   });
 
   it("verifies and tidies every Go module, then scans it on the Go of go.work", () => {

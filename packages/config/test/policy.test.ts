@@ -122,6 +122,7 @@ describe("security policy files", () => {
     }
     for (const phrase of [
       "`minimumReleaseAgeExclude`",
+      "`trustPolicyExclude`",
       "pnpm install --frozen-lockfile",
       ".github/dependabot.yml",
       "gh actions-lock",
@@ -139,7 +140,8 @@ describe("security policy files", () => {
       expect(doc, job).toContain(`\`${job}\``);
     }
     for (const phrase of [
-      "pnpm audit --prod --audit-level high",
+      "pnpm audit --audit-level high",
+      "pnpm dedupe --check",
       "`govulncheck`",
       "cargo deny --locked check advisories",
       "`deny.toml`",

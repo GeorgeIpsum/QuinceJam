@@ -13,10 +13,14 @@ concurrency:
 permissions:
   contents: read
 
-# Job names are the status check names a ruleset requires: keep them short and stable.
+# Job names are status check names. Nothing in this file makes them required: the
+# `main-pull-requests` ruleset of docs/repository-settings.md does, once the owner
+# has created it, and it lists them by name. Keep them short and stable.
 # Every action is a full release tag, locked to its commit in actions.lock (run
-# `gh actions-lock` after changing a `uses:` line). Every downloaded tool is a
-# pinned version whose archive is checked against a SHA-256 before it runs.
+# `gh actions-lock` after changing a `uses:` line). Every archive a step downloads
+# with curl is a pinned version, checked against a SHA-256 before anything in it
+# runs. The Go and Rust toolchains come from setup-go and rustup, and govulncheck
+# from the Go module proxy, which `go install` checks against the checksum database.
 jobs:
   verify:
     name: verify
@@ -36,10 +40,64 @@ jobs:
           go-version-file: go.work
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
+      # The three tools that build packages/doc-engine-wasm. wasm-pack downloads
+      # wasm-bindgen and wasm-opt itself, with no checksum, when PATH has no usable
+      # one, so all three are put on PATH before the build.
+      - name: wasm-pack
+        env:
+          WASM_PACK_VERSION: 0.15.2
+          WASM_PACK_SHA256: 2de6f571dc0dcaa5e141930310b2ac63be16d93712f74897c110399a16203adf
+        run: |
+          set -euo pipefail
+          name="wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/wasm-bindgen/wasm-pack/releases/download/v${WASM_PACK_VERSION}/$name.tar.gz"
+          echo "${WASM_PACK_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/wasm-tools"
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/wasm-tools" --strip-components=1 "$name/wasm-pack"
+          echo "$RUNNER_TEMP/wasm-tools" >> "$GITHUB_PATH"
+      - name: wasm-bindgen
+        env:
+          WASM_BINDGEN_VERSION: 0.2.131
+          WASM_BINDGEN_SHA256: 98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862
+        run: |
+          set -euo pipefail
+          # wasm-pack takes a wasm-bindgen from PATH only at the version of the
+          # wasm-bindgen crate in Cargo.lock, so the two move together.
+          locked="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)"
+          if [ "$locked" != "$WASM_BINDGEN_VERSION" ]; then
+            echo "::error::Cargo.lock holds wasm-bindgen ${locked:-(none)}: set WASM_BINDGEN_VERSION and WASM_BINDGEN_SHA256 to that release"
+            exit 1
+          fi
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/$name.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/wasm-tools" --strip-components=1 "$name/wasm-bindgen"
+      - name: wasm-opt
+        env:
+          # The binaryen release that wasm-pack 0.15.2 would download.
+          BINARYEN_VERSION: 130
+          BINARYEN_SHA256: 0a18362361ad05465118cd8eeb72edaeec89de6894bc283576ef4e07aa3babcc
+        run: |
+          set -euo pipefail
+          name="binaryen-version_${BINARYEN_VERSION}"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/$name-x86_64-linux.tar.gz"
+          echo "${BINARYEN_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/wasm-tools" --strip-components=2 "$name/bin/wasm-opt"
       - run: pnpm install --frozen-lockfile
       - if: hashFiles('dev/compose.yml') != ''
         run: pnpm db:up
       - run: pnpm turbo run lint check test build
+      - name: wasm-pack downloaded no tool
+        run: |
+          set -euo pipefail
+          # What wasm-pack fetches itself lands in its cache as wasm-bindgen-* or wasm-opt-*.
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}/.wasm-pack"
+          fetched="$(find "$cache" -maxdepth 1 \( -name 'wasm-bindgen-*' -o -name 'wasm-opt-*' \) 2>/dev/null || true)"
+          if [ -n "$fetched" ]; then
+            echo "::error::wasm-pack downloaded a tool instead of using the checked one on PATH"
+            echo "$fetched"
+            exit 1
+          fi
 
   deps:
     name: deps
@@ -53,8 +111,14 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .node-version
-      - name: No known high or critical advisories in production npm dependencies
-        run: pnpm audit --prod --audit-level high
+      - name: No known high or critical advisory in any npm dependency
+        run: pnpm audit --audit-level high
+      # `pnpm install --frozen-lockfile` never applies minimumReleaseAge, trustPolicy
+      # or blockExoticSubdeps to a version the lockfile already holds. This resolves
+      # every dependency again under those settings, and also fails on a lockfile
+      # that `pnpm dedupe` would change.
+      - name: The lockfile passes the supply-chain settings of pnpm-workspace.yaml
+        run: pnpm dedupe --check
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.work
