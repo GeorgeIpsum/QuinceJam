@@ -133,6 +133,28 @@ describe("security policy files", () => {
     }
   });
 
+  it("name in CONTRIBUTING.md every CI job, its checks and where an ignore goes", () => {
+    const doc = readText("CONTRIBUTING.md");
+    for (const job of Object.keys(readYaml(".github/workflows/ci.yml").jobs)) {
+      expect(doc, job).toContain(`\`${job}\``);
+    }
+    for (const phrase of [
+      "pnpm audit --prod --audit-level high",
+      "`govulncheck`",
+      "cargo deny --locked check advisories",
+      "`deny.toml`",
+      "`auditConfig.ignoreGhsas`",
+      "actionlint",
+      "zizmor",
+      ".github/zizmor.yml",
+      ".github/workflows/actions.lock",
+      "gh actions-lock --verify",
+      "gitleaks git",
+    ]) {
+      expect(doc, phrase).toContain(phrase);
+    }
+  });
+
   it("ask in the pull request template for the gate, the generated files and the action lock", () => {
     const template = readText(".github/PULL_REQUEST_TEMPLATE.md");
     for (const phrase of [
@@ -154,8 +176,13 @@ describe("security policy files", () => {
       ".github/ISSUE_TEMPLATE/config.yml",
       ".github/CODEOWNERS",
       ".github/dependabot.yml",
+      ".github/workflows/ci.yml",
+      ".github/workflows/actions.lock",
+      ".github/zizmor.yml",
       ".gitleaks.toml",
       ".gitleaksignore",
+      "CONTRIBUTING.md",
+      "deny.toml",
       "pnpm-workspace.yaml",
     ]) {
       expect(readText(file), file).not.toContain("\u2014");

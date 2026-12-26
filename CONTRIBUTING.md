@@ -130,8 +130,9 @@ pnpm turbo run lint check test build
 - Installs use `pnpm install --frozen-lockfile`. `pnpm-workspace.yaml` refuses versions younger than three days (`minimumReleaseAge`), trust downgrades (`trustPolicy`; there are no exceptions, and adding one needs the maintainer's agreement), non-registry transitive dependencies (`blockExoticSubdeps`) and unreviewed build scripts (`strictDepBuilds`). For an urgent fix, add the exact `name@version` to `minimumReleaseAgeExclude` in the same pull request and say why. A name without a version, or a version the lockfile does not hold, fails the conformance tests. Delete the entry once the version is three days old.
 - A new dependency with a build script must be added to `allowBuilds` in `pnpm-workspace.yaml` with `true` or `false` and a comment line above it that gives the reason. `package.json` holds no build-script setting.
 - Dependabot (`.github/dependabot.yml`) checks every week: npm, the Cargo workspace, the Go workspace, the Dockerfile and the compose file under `dev/`, the devcontainer features and the GitHub Actions. It proposes a version once it has been out for 7 days (14 for a major of npm, Cargo or Go) and opens one pull request per ecosystem; for npm, Cargo and Go that pull request holds the minor and patch updates, and each major update comes alone. Security updates do not wait. A Dockerfile or compose file in a directory that file does not list fails the conformance tests: add the directory.
-- Actions are locked in `.github/workflows/actions.lock`. After adding or changing any `uses:` line, run `gh actions-lock` (GitHub CLI extension `github/gh-actions-lock`) and commit the lockfile. Never edit it by hand. Dependabot regenerates the matching lockfile entry in its own pull requests; if one arrives without it, run `gh actions-lock` on that branch.
-- CI lints workflows with actionlint and zizmor (pedantic persona). An ignore goes in `.github/zizmor.yml` with a reason.
+- Actions are locked in `.github/workflows/actions.lock`. A `uses:` line names a full release tag (`actions/checkout@v7.0.1`), never a major tag or a branch, and the lockfile records the commit behind it. After adding or changing any `uses:` line, run `gh actions-lock` (GitHub CLI extension `github/gh-actions-lock`) and commit the lockfile. Never edit it by hand. Dependabot regenerates the matching lockfile entry in its own pull requests; if one arrives without it, run `gh actions-lock` on that branch.
+- The `workflows` job of CI lints the workflows with actionlint and zizmor (pedantic persona; any finding fails) and checks the lockfile with `gh actions-lock --verify --fail-on-warning`. An ignore goes in `.github/zizmor.yml` with a reason. To run them before pushing: `actionlint`, `uvx zizmor@<the version in ci.yml> --persona pedantic .` and `gh actions-lock --verify`.
+- The `deps` job of CI fails on a known advisory: `pnpm audit --prod --audit-level high` for npm, `govulncheck` for each Go module (after `go mod verify` and `go mod tidy -diff`), and `cargo deny --locked check advisories` for `Cargo.lock`, configured in `deny.toml`. A new advisory turns the job red on every branch until the version is raised; raise it in a commit of its own. An advisory is ignored only when no fixed version exists, by its id and with the reason in a comment: under `auditConfig.ignoreGhsas` in `pnpm-workspace.yaml` or under `ignore` in `deny.toml`. govulncheck has no ignore list; it reports only vulnerabilities the code calls.
 - Versions Dependabot does not update, bumped by hand:
   - `.node-version`, together with the Node version in `.devcontainer/devcontainer.json` and `engines.node` in `package.json`.
   - `packageManager` in `package.json`, together with `pnpmVersion` in the devcontainer.
@@ -139,13 +140,14 @@ pnpm turbo run lint check test build
   - The `pnpm.overrides` pair in `package.json`, which must equal the catalog versions of `workerd` and `miniflare`.
   - The three `miniflare>` entries of `pnpm.overrides`. Miniflare 4 requires `sharp`, `undici` and `ws` at exact versions that have high advisories; the entries replace them with patched versions of the same release lines. Raise an entry when `pnpm audit` reports its package again, and delete all three with the move to Miniflare 5.
   - The base image of the devcontainer.
+  - The tools CI downloads, in `.github/workflows/ci.yml`: actionlint, gitleaks and cargo-deny, each with the SHA-256 of its Linux archive (from the checksum file of the release), and the versions of zizmor and govulncheck.
 - The Rust toolchain follows the stable channel (`rust-toolchain.toml`) and is not pinned to a version. Crate versions are pinned by `Cargo.lock`.
 
 ## Secrets
 
 Never commit credentials, `.dev.vars` or `.env` files, keys or certificates. `.gitignore` covers them. The committed `.dev.vars.example` files hold fixed development values and nothing else.
 
-CI runs gitleaks over the whole history with `.gitleaks.toml`. A confirmed false positive is allowlisted there by its exact value, or by its fingerprint in `.gitleaksignore`, in both cases with a comment that gives the reason. GitHub secret scanning and push protection are enabled on the repository.
+The `secrets` job of CI runs gitleaks over the whole history with `.gitleaks.toml` (locally: `gitleaks git --redact .`). A confirmed false positive is allowlisted there by its exact value, or by its fingerprint in `.gitleaksignore`, in both cases with a comment that gives the reason. GitHub secret scanning and push protection are enabled on the repository.
 
 ## Commits
 
@@ -155,7 +157,7 @@ Commits must be signed (GPG or SSH): `main` rejects unsigned commits, force push
 
 ## Pull requests
 
-Changes arrive as pull requests against `main`. Every CI job must be green before a merge. Workflows of pull requests from outside contributors wait for the maintainer's approval before they run. The pull request template lists what to check. Changes are reviewed against the specs and plans in [docs/superpowers/](docs/superpowers/).
+Changes arrive as pull requests against `main`. Every CI job (`verify`, `deps`, `workflows` and `secrets`) must be green before a merge. Workflows of pull requests from outside contributors wait for the maintainer's approval before they run. The pull request template lists what to check. Changes are reviewed against the specs and plans in [docs/superpowers/](docs/superpowers/).
 
 ## Security
 
