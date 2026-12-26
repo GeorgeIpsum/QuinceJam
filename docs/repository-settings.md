@@ -103,7 +103,17 @@ Until B1 exists, nothing requires a pull request or a green check: `main` accept
 
 ## Gate C: with the deploy and release workflows (Plan 08)
 
-- [ ] **C1. Environment `production`** with the owner as required reviewer and its own secrets. Currently no environment exists (`gh api repos/GeorgeIpsum/QuinceJam/environments`). GitHub creates a missing environment unprotected the first time a workflow names it, so create it before that workflow is merged. Plan 08 Task 21 has the commands.
+- [ ] **C1. Environment `production`** with the owner as required reviewer and its own secrets. Currently no environment exists. GitHub creates a missing environment unprotected the first time a workflow names it, so create it before that workflow is merged.
+  - Read: `gh api repos/GeorgeIpsum/QuinceJam/environments`
+  - Write (the reviewer is the account that runs it; `prevent_self_review` stays false because there is one maintainer):
+    ```bash
+    gh api -X PUT repos/GeorgeIpsum/QuinceJam/environments/production --input - <<JSON
+    {"prevent_self_review":false,"reviewers":[{"type":"User","id":$(gh api user --jq .id)}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+    JSON
+    gh api -X POST repos/GeorgeIpsum/QuinceJam/environments/production/deployment-branch-policies -f name=main -f type=branch
+    ```
+    Add `-f name='v*' -f type=tag` in a second call if a tag-triggered workflow deploys to it. Plan 08 Task 21 sets the secret of the environment.
+  - Verify: `gh api repos/GeorgeIpsum/QuinceJam/environments/production --jq '{protection_rules, deployment_branch_policy}'`
 - [ ] **C2. Allowed actions.** Add a pattern to B2 for every action of the new workflows that GitHub does not own, before merging them.
 - [ ] **C3. Required checks.** Add the new jobs of `ci.yml` to B1.
 - [ ] **C4. Release immutability.** `gh api repos/GeorgeIpsum/QuinceJam/immutable-releases` reads `{"enabled":false}`. Turn it on (Settings, General, Releases) when the first GitHub Release is published; A7 already protects the tags.

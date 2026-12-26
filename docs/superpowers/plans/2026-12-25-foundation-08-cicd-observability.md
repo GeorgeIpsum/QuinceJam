@@ -46,6 +46,14 @@ Plan 01 wrote a minimal `ci.yml`; Task 16 replaces it.
   - The `deps` job keeps `pnpm audit --audit-level high` (all dependencies), `pnpm dedupe --check`, the Go loops that stop on a failing `go list`, `cargo deny --locked check advisories sources`, and `if: ${{ !cancelled() }}` on every check.
   - Every image in a Dockerfile or compose file carries a tag and a sha256 digest (`policy.test.ts`).
   - When `pnpm gen:check` joins the `verify` job, shorten the generators item of `.github/PULL_REQUEST_TEMPLATE.md`, which says today that CI does not check generated files.
+  - Workflows that deploy or publish (the deploy, release, image and SDK workflows of this plan), in addition to everything above:
+    - Top-level `permissions: {}`. Each job lists its own scopes, and each write scope has its reason as a trailing comment.
+    - Every job that deploys or publishes names an `environment`, and the environment exists with its protection before the workflow is merged (`docs/repository-settings.md`, gate C).
+    - A job that a tag starts checks out with `fetch-depth: 0` and runs `git merge-base --is-ancestor "$GITHUB_SHA" origin/main` before any login, deploy or publish, so that a tag on a commit outside `main` publishes nothing. `main` accepts signed commits only.
+    - No cache in a job that publishes an artifact: `package-manager-cache: false` on `actions/setup-node`, no `Swatinem/rust-cache`, no `cache-from` or `cache-to` on the image build, no remote Turborepo cache. A cache that a pull request can write to must not feed a release (zizmor reports it as `cache-poisoning`).
+    - npm and PyPI are published with trusted publishing (OIDC, `id-token: write` on that job only), not with `NPM_TOKEN` or a PyPI token: no long-lived publish credential is stored, and zizmor's `use-trusted-publishing` audit fails on the token form. Drop `NPM_TOKEN` from the secrets list of this plan.
+    - The image build sets `provenance: mode=max` and `sbom: true`, and a build provenance attestation is stored for the pushed digest (`actions/attest`, with `attestations: write` and `id-token: write`). The `latest` tag moves only for a tag without a pre-release suffix.
+    - `concurrency` per ref with `cancel-in-progress: false`: a release is never cancelled half way.
 
 ## Review Focus
 
