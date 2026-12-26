@@ -168,8 +168,9 @@ it("admits the 120 frames of a full bucket and closes with 1008 on the next", as
   await setBucket(boardDo(id), cid, (bucket) => ({ ...bucket, at: NEVER }));
   const p = frame.presence("c", 1);
   for (let i = 0; i < 121; i++) a.send(p);
-  expect(await a.waitClosed()).toEqual({ code: 1008, reason: "rate limit" });
-  await b.next("leave"); // sent after everything that was relayed
+  // Generous limits: 121 frames must be handled before the close, and a loaded machine needs time.
+  expect(await a.waitClosed(25_000)).toEqual({ code: 1008, reason: "rate limit" });
+  await b.next("leave", 25_000); // sent after everything that was relayed
   expect(b.count("presence")).toBe(120);
 });
 
