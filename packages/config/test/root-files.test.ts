@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readJson, readText, readYaml } from "./helpers";
+import { notInputs, readJson, readText, readYaml } from "./helpers";
 
 describe("root package.json", () => {
   const pkg = readJson("package.json");
@@ -230,6 +230,41 @@ describe("turbo.json", () => {
       persistent: true,
       dependsOn: ["build"],
     });
+  });
+
+  it("lists every file these tests read as an input of @quincejam/config#test", () => {
+    // helpers.ts collects the paths each test file asks for and checks them when the file is
+    // done. Here: that the check tells an input from any other file, and the two inputs that
+    // were missing while the tests read them.
+    expect(turbo.tasks["@quincejam/config#test"].inputs).toEqual(
+      expect.arrayContaining([
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/docs/repository-settings.md",
+        "$TURBO_ROOT$/.devcontainer/post-create.sh",
+      ]),
+    );
+    const inputs = [
+      "turbo.json",
+      "docs/repository-settings.md",
+      ".devcontainer/post-create.sh",
+      "./CONTRIBUTING.md",
+      "packages/config/biome.json", // $TURBO_DEFAULT$
+      "dev/compose.yml", // dev/**
+      "dev/postgres/Dockerfile",
+      "apps/api/wrangler.jsonc", // apps/*/wrangler.jsonc
+      "apps/a-new-app/compose.dev.yaml", // apps/*/compose*.yaml
+      ".git", // no file: only its presence is asked
+    ];
+    const others = [
+      "README.md",
+      "docs/another.md",
+      ".devcontainer/Dockerfile",
+      "apps/api/src/index.ts",
+      "apps/api/deep/wrangler.jsonc", // * stays inside one name
+      "apps/api/wrangler.jsonc.bak",
+      "xturbo.json",
+    ];
+    expect(notInputs([...inputs, ...others])).toEqual([...others].sort());
   });
 });
 
