@@ -36,9 +36,11 @@ describe("ci.yml", () => {
   });
 
   it("cancels superseded pull request runs and never a run on main", () => {
+    // A group shared by every push to main would cancel a waiting run when a newer one
+    // queues, even with cancel-in-progress off. One group per commit cannot.
     expect(wf.concurrency).toEqual({
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression
-      group: "ci-${{ github.ref }}",
+      group: "ci-${{ github.event.pull_request.number || github.sha }}",
       // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression
       "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     });
@@ -265,10 +267,35 @@ describe("the deps job", () => {
     }
   });
 
-  it("checks Cargo.lock against the RustSec advisories with deny.toml", () => {
-    const step = named("deps", "No RustSec advisory matches Cargo.lock");
-    expect(step?.run).toContain('"$RUNNER_TEMP/cargo-deny" --locked check advisories');
+  it("runs every check even when an earlier one failed", () => {
+    // Otherwise an open npm advisory would hide a Go or Rust problem on every branch.
+    const steps = stepsOf("deps");
+    const first = steps.findIndex((s) => s.run === "pnpm audit --audit-level high");
+    expect(first).toBeGreaterThan(-1);
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a GitHub Actions expression
+    const always = "${{ !cancelled() }}";
+    for (const step of steps.slice(first)) expect(step.if, step.name ?? step.run).toBe(always);
+    // The steps before it set up what every check needs and stop the job when they fail.
+    for (const step of steps.slice(0, first)) expect(step.if).toBeUndefined();
+    // No step may pass over a failure.
+    for (const step of allSteps) expect(step).not.toHaveProperty("continue-on-error");
+  });
+
+  it("checks Cargo.lock against the RustSec advisories and the crate sources with deny.toml", () => {
+    const step = named(
+      "deps",
+      "No RustSec advisory matches Cargo.lock, and every crate comes from crates.io",
+    );
+    expect(step?.run).toContain('"$RUNNER_TEMP/cargo-deny" --locked check advisories sources');
     const deny = readText("deny.toml");
+    // The counterpart of blockExoticSubdeps: no git dependency, no other registry.
+    expect(deny).toMatch(/^\[sources\]$/m);
+    expect(deny).toMatch(/^unknown-registry = "deny"$/m);
+    expect(deny).toMatch(/^unknown-git = "deny"$/m);
+    expect(deny).toMatch(
+      /^allow-registry = \["https:\/\/github\.com\/rust-lang\/crates\.io-index"\]$/m,
+    );
+    expect(deny).toMatch(/^allow-git = \[\]$/m);
     expect(deny).toMatch(/^\[advisories\]$/m);
     expect(deny).toMatch(/^unsound = "(workspace|all)"$/m);
     expect(deny).toMatch(/^unmaintained = "(workspace|all)"$/m);

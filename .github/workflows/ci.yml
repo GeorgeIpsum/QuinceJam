@@ -6,8 +6,10 @@ on:
     branches: [main]
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Superseded pull request runs are cancelled; every push to main runs to completion.
+  # One group per pull request, where a new push cancels the run before it. On main
+  # the group is the commit, so every push runs to completion: in a group shared by
+  # all pushes, a waiting run is cancelled as soon as a newer one queues.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -115,20 +117,26 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .node-version
+      # From here on every step runs even when an earlier one failed, so that an open
+      # npm advisory does not hide a Go or Rust problem.
       - name: No known high or critical advisory in any npm dependency
+        if: ${{ !cancelled() }}
         run: pnpm audit --audit-level high
       # `pnpm install --frozen-lockfile` never applies minimumReleaseAge, trustPolicy
       # or blockExoticSubdeps to a version the lockfile already holds. This resolves
       # every dependency again under those settings, and also fails on a lockfile
       # that `pnpm dedupe` would change.
       - name: The lockfile passes the supply-chain settings of pnpm-workspace.yaml
+        if: ${{ !cancelled() }}
         run: pnpm dedupe --check
       - uses: actions/setup-go@v7.1.0
+        if: ${{ !cancelled() }}
         with:
           go-version-file: go.work
           # See the verify job.
           cache: false
       - name: Go modules are verified and tidy
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           # An assignment, so that a failing `go list` stops the step. In the word
@@ -141,6 +149,7 @@ jobs:
             echo "::endgroup::"
           done
       - name: govulncheck
+        if: ${{ !cancelled() }}
         env:
           GOVULNCHECK_VERSION: v1.11.0
         run: |
@@ -159,8 +168,10 @@ jobs:
             "$RUNNER_TEMP/bin/govulncheck" -C "$dir" ./...
             echo "::endgroup::"
           done
-      - run: rustup toolchain install
-      - name: No RustSec advisory matches Cargo.lock
+      - if: ${{ !cancelled() }}
+        run: rustup toolchain install
+      - name: No RustSec advisory matches Cargo.lock, and every crate comes from crates.io
+        if: ${{ !cancelled() }}
         env:
           CARGO_DENY_VERSION: 0.22.3
           CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
@@ -170,7 +181,7 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz"
           echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "$name/cargo-deny"
-          "$RUNNER_TEMP/cargo-deny" --locked check advisories
+          "$RUNNER_TEMP/cargo-deny" --locked check advisories sources
 
   workflows:
     name: workflows
@@ -196,7 +207,9 @@ jobs:
         with:
           version: 1.33.1
           persona: pedantic
-          # Code scanning is not enabled: report through annotations, not SARIF.
+          # A finding fails this job and shows as an annotation. In the Advanced
+          # Security mode the action uploads findings to code scanning and does not
+          # fail on them, and it needs `security-events: write`.
           advanced-security: false
           annotations: true
       - name: actions.lock is in sync

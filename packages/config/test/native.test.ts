@@ -30,9 +30,11 @@ describe("Cargo workspace", () => {
     }
   });
 
-  it("uses stable Rust with the wasm32 target", () => {
+  it("pins one exact Rust release with the wasm32 target", () => {
     const toml = readText("rust-toolchain.toml");
-    expect(toml).toContain('channel = "stable"');
+    // Not `stable`, which is a new compiler on the day it is published. Dependabot's
+    // rust-toolchain ecosystem proposes the next release, so the number is not repeated here.
+    expect(toml).toMatch(/^channel = "\d+\.\d+\.\d+"$/m);
     expect(toml).toContain('targets = ["wasm32-unknown-unknown"]');
   });
 

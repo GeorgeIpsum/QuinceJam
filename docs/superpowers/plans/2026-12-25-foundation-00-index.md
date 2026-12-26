@@ -137,7 +137,7 @@ Every version below exists in its registry (checked 2026-12-25). Each is the hig
 | Node | 22.24.0 (`engines.node`: `>=22.18.0 <23`) | `.node-version`, root `package.json` |
 | pnpm | 10.34.10 | `packageManager: "pnpm@10.34.10"` |
 | Turborepo | 2.11.17 (exact, no caret) | catalog |
-| Rust | `channel = "stable"`, target `wasm32-unknown-unknown` | `rust-toolchain.toml` |
+| Rust | one exact stable release (`channel = "1.101.0"` on 2026-12-25; Dependabot's `rust-toolchain` ecosystem proposes the next), target `wasm32-unknown-unknown` | `rust-toolchain.toml` |
 | Go | `go 1.26.12`, an exact patch release (D25). No `toolchain` line. No pinned dependency declares more, so `go get` and `go mod tidy` leave the line alone | `go.work` and every `go.mod` |
 | Postgres | 18 (base image `postgres:18.7@sha256:<digest>`, tag and digest together; Neon Postgres 18 in the cloud) | `dev/postgres/Dockerfile`, compose |
 | wrangler | 4.116.0 | catalog |

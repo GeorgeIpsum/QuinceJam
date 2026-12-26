@@ -13,6 +13,14 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+        # Versions the design freezes and a conformance test pins. Each gets a pull
+        # request of its own, which fails until the pin is moved on purpose, and
+        # does not hold up the rest of the group.
+        exclude-patterns:
+          - workerd
+          - miniflare
+          - "@cloudflare/workers-types"
+          - loro-crdt
         update-types: ["minor", "patch"]
   # Cargo workspace: the root Cargo.toml and Cargo.lock cover every crate under crates/.
   - package-ecosystem: cargo
@@ -27,7 +35,20 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+        # Pinned to one exact version, with loro-crdt on the npm side.
+        exclude-patterns:
+          - loro
         update-types: ["minor", "patch"]
+  # The exact Rust release in rust-toolchain.toml.
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      rust-toolchain:
+        patterns: ["*"]
   # Go workspace: Dependabot reads the root go.work and updates every module it lists.
   - package-ecosystem: gomod
     directory: /

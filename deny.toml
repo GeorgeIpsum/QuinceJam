@@ -1,7 +1,7 @@
-# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html).
-# CI runs `cargo deny --locked check advisories`: the RustSec advisories that
-# match a crate version in Cargo.lock. Only this section is used; the bans,
-# licenses and sources checks are not run.
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/checks/cfg.html).
+# CI runs `cargo deny --locked check advisories sources`: the RustSec advisories
+# that match a crate version in Cargo.lock, and where each crate comes from. The
+# bans and licenses checks are not run.
 
 [advisories]
 # A vulnerability fails the check wherever the crate sits in the dependency tree.
@@ -17,3 +17,12 @@ yanked = "deny"
 # version exists. Format:
 #   { id = "RUSTSEC-0000-0000", reason = "why the advisory does not apply here" }
 ignore = []
+
+[sources]
+# Every crate comes from crates.io. A git dependency or another registry in
+# Cargo.lock fails the check: RustSec has no data on such a source, and pnpm
+# refuses the same thing for npm (blockExoticSubdeps).
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

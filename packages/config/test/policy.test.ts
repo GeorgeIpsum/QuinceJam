@@ -11,7 +11,10 @@ type Update = {
   directories?: string[];
   schedule: unknown;
   cooldown: Record<string, number>;
-  groups: Record<string, { patterns: string[]; "update-types"?: string[] }>;
+  groups: Record<
+    string,
+    { patterns: string[]; "exclude-patterns"?: string[]; "update-types"?: string[] }
+  >;
 };
 
 describe(".github/dependabot.yml", () => {
@@ -31,6 +34,7 @@ describe(".github/dependabot.yml", () => {
       "github-actions /",
       "gomod /",
       "npm /",
+      "rust-toolchain /",
     ]);
     for (const manifest of [
       "Cargo.lock",
@@ -40,6 +44,7 @@ describe(".github/dependabot.yml", () => {
       ".github/workflows/ci.yml",
       "go.work", // Dependabot reads the workspace file and updates every module it lists
       "pnpm-lock.yaml",
+      "rust-toolchain.toml",
     ]) {
       expect(exists(manifest), manifest).toBe(true);
     }
@@ -71,6 +76,28 @@ describe(".github/dependabot.yml", () => {
       expect(groups[0]?.["update-types"], ecosystem).toEqual(
         SEMVER.includes(ecosystem) ? ["minor", "patch"] : undefined,
       );
+    }
+  });
+
+  it("keeps the frozen versions out of the grouped pull request, not out of Dependabot", () => {
+    // A frozen version is pinned by a conformance test, so its update fails CI on purpose. In
+    // the group it would hold up every other update; alone it waits for a decision. `ignore`
+    // would also stop its security updates, so no dependency of these ecosystems is ignored.
+    const of = (ecosystem: string) => updates.find((u) => u["package-ecosystem"] === ecosystem);
+    expect(Object.values(of("npm")?.groups ?? {})[0]?.["exclude-patterns"]).toEqual([
+      "workerd",
+      "miniflare",
+      "@cloudflare/workers-types",
+      "loro-crdt",
+    ]);
+    expect(Object.values(of("cargo")?.groups ?? {})[0]?.["exclude-patterns"]).toEqual(["loro"]);
+    const catalog = readYaml("pnpm-workspace.yaml").catalog;
+    for (const name of Object.values(of("npm")?.groups ?? {})[0]?.["exclude-patterns"] ?? []) {
+      expect(catalog[name], name).toBeDefined();
+    }
+    expect(readText("Cargo.toml")).toMatch(/^loro = "=\d+\.\d+\.\d+"$/m);
+    for (const ecosystem of ["npm", "cargo", "gomod"]) {
+      expect(of(ecosystem)).not.toHaveProperty("ignore");
     }
   });
 
@@ -181,7 +208,7 @@ describe("security policy files", () => {
       "pnpm audit --audit-level high",
       "pnpm dedupe --check",
       "`govulncheck`",
-      "cargo deny --locked check advisories",
+      "cargo deny --locked check advisories sources",
       "`deny.toml`",
       "`auditConfig.ignoreGhsas`",
       "actionlint",
