@@ -237,7 +237,7 @@ Container image: `ghcr.io/georgeipsum/quincejam:<tag>`. Postgres helper image: `
 
 ### 3.4 pnpm catalog
 
-`pnpm-workspace.yaml`, written by Plan 01 in full (the 40 entries below). All are exact versions. Entries appended later under rule 5, so the catalog at the end of the milestone is a superset of this block and Plan 01's conformance test asserts a superset, not equality: Plan 03 appends nothing (the only peer of `hono-openapi@1.7.0` is `hono`; its helper packages are regular dependencies and zod 4 needs neither `zod-to-json-schema` nor `zod-openapi`); Plan 06 `tsdown: 0.23.12` and `"@cfworker/json-schema": 4.2.0`; Plan 07 `esbuild: 0.28.1` (the version wrangler 4.116.0 depends on); Plan 08 `jsonc-parser: 3.3.1`. Plans 02, 03, 04 and 05 append nothing.
+`pnpm-workspace.yaml`, written by Plan 01 in full (the 39 entries below; a fortieth, `wasm-pack: 0.15.2`, was removed on 2026-12-25 because the npm package downloads its binary with no checksum: wasm-pack is installed with `cargo install wasm-pack --version 0.15.2 --locked`, and in CI from a release archive with a SHA-256). All are exact versions. Entries appended later under rule 5, so the catalog at the end of the milestone is a superset of this block and Plan 01's conformance test asserts a superset, not equality: Plan 03 appends nothing (the only peer of `hono-openapi@1.7.0` is `hono`; its helper packages are regular dependencies and zod 4 needs neither `zod-to-json-schema` nor `zod-openapi`); Plan 06 `tsdown: 0.23.12` and `"@cfworker/json-schema": 4.2.0`; Plan 07 `esbuild: 0.28.1` (the version wrangler 4.116.0 depends on); Plan 08 `jsonc-parser: 3.3.1`. Plans 02, 03, 04 and 05 append nothing.
 
 ```yaml
 catalog:
@@ -248,7 +248,6 @@ catalog:
   lefthook: 2.3.3
   tsx: 4.23.16
   "@types/node": 22.20.8
-  wasm-pack: 0.15.2
   # cloudflare
   wrangler: 4.116.0
   miniflare: 4.20260730.0
@@ -288,7 +287,7 @@ catalog:
   "@hey-api/openapi-ts": 0.99.0
 ```
 
-Root `package.json` also sets `pnpm.overrides` and no other pnpm setting: the pair `{ "workerd": "1.20260730.1", "miniflare": "4.20260730.0" }`, and three entries (`"miniflare>sharp": "0.35.6"`, `"miniflare>undici": "7.30.5"`, `"miniflare>ws": "8.23.4"`) that replace versions Miniflare 4 requires exactly and that carry high advisories with patched versions of the same release lines. Install scripts are decided in `pnpm-workspace.yaml`: `allowBuilds` runs the scripts of `esbuild`, `workerd`, `lefthook` and `wasm-pack` and denies `msgpackr-extract`, and `strictDepBuilds: true` fails the install on a build script that is not listed, so a plan that adds a dependency with a build script adds it to `allowBuilds` with `true` or `false` and a reason. The same file sets `minimumReleaseAge: 4320`, `trustPolicy: no-downgrade` and `blockExoticSubdeps: true` (see "Dependencies and supply chain" in `CONTRIBUTING.md`); a catalog entry appended under rule 5 must be at least three days old or be listed, as `name@version`, under `minimumReleaseAgeExclude` with the reason.
+Root `package.json` also sets `pnpm.overrides` and no other pnpm setting: the pair `{ "workerd": "1.20260730.1", "miniflare": "4.20260730.0" }`, and three entries (`"miniflare>sharp": "0.35.6"`, `"miniflare>undici": "7.30.5"`, `"miniflare>ws": "8.23.4"`) that replace versions Miniflare 4 requires exactly and that carry high advisories with patched versions of the same release lines. Install scripts are decided in `pnpm-workspace.yaml`: `allowBuilds` runs the script of `lefthook` and denies those of `esbuild`, `workerd` and `msgpackr-extract` (the esbuild and workerd launchers find their platform binary without it), and `strictDepBuilds: true` fails the install on a build script that is not listed, so a plan that adds a dependency with a build script adds it to `allowBuilds` with `true` or `false` and a reason. The same file sets `minimumReleaseAge: 4320`, `trustPolicy: no-downgrade` (with one exception under `trustPolicyExclude`, `undici-types@6.21.0`) and `blockExoticSubdeps: true` (see "Dependencies and supply chain" in `CONTRIBUTING.md`); a catalog entry appended under rule 5 must be at least three days old or be listed, as `name@version`, under `minimumReleaseAgeExclude` with the reason. The `deps` job of CI runs `pnpm audit --audit-level high` over every dependency and `pnpm dedupe --check`, so a plan that changes the lockfile runs `pnpm dedupe` before it commits, and an appended dependency (development ones included) must have no open high advisory.
 
 Compatibility facts checked against the manifests: `better-auth@1.7.32` peers `drizzle-orm ^0.45.2`, `drizzle-kit >=0.31.4`, depends on `zod ^4.6.6` and `jose ^6.2.3`; `hono-openapi@1.7.0` peers `hono ^4.11.2 || ^5`; `@cloudflare/vitest-pool-workers@0.19.1` peers `vitest ^4.1.0`; `vitest@4.1.12` accepts `vite ^6 || ^7 || ^8`; `@vitejs/plugin-react@6.4.0` peers `vite ^8`; `@hey-api/openapi-ts@0.99.0` needs Node `>=22.18.0`; `drizzle-orm@0.45.4` peers `postgres >=3`; the Hyperdrive guide recommends Postgres.js 3.4.5 or later.
 

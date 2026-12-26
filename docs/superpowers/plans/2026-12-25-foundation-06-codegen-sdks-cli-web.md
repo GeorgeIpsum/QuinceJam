@@ -1963,7 +1963,7 @@ git commit -m "feat(cli): qj board watch over the realtime protocol"
 
 **Files:**
 - Create: `go/loadgen/main.go`, `go/loadgen/config.go`, `go/loadgen/run.go`, `go/loadgen/client.go`, `go/loadgen/frames.go`, `go/loadgen/corpus.go`, `go/loadgen/stats.go`, and `_test.go` files for `config`, `frames`, `corpus`, `stats`, `run`
-- Modify: `go/loadgen/go.mod` (`go 1.26.12`; require `github.com/GeorgeIpsum/QuinceJam/go/sdk` (resolved through `go.work`), `github.com/coder/websocket v1.8.15`, `github.com/vmihailenco/msgpack/v5 v5.4.1`)
+- Modify: `go/loadgen/go.mod` (`go 1.26.12`; require `github.com/GeorgeIpsum/QuinceJam/go/sdk` (resolved through `go.work`), `github.com/coder/websocket v1.8.15`, `github.com/vmihailenco/msgpack/v5 v5.4.1`). Added on 2026-12-25: the `deps` job of CI runs `go mod verify` and `go mod tidy -diff` in each module with `GOWORK=off`, where a requirement that only `go.work` resolves has no source and the job fails. So `go/loadgen/go.mod` also carries `replace github.com/GeorgeIpsum/QuinceJam/go/sdk => ../sdk` next to the `require` line (checked with Go 1.26.12: with it both commands pass under `GOWORK=off`, and the workspace build is unchanged).
 
 **Interfaces:**
 - Consumes: `sdk.New`, `BoardsCreateWithResponse`, `BoardTicketCreateWithResponse`, `BoardsDeleteWithResponse`, `ErrorFromResponse` (Task 6); `corpus/corpus.msgpack` (Task 9), embedded with `//go:embed`. `coder/websocket`: `websocket.Dial(ctx, url, opts)`, `conn.Read(ctx)`, `conn.Write(ctx, websocket.MessageBinary, b)`, `conn.Close(websocket.StatusNormalClosure, "")`, `websocket.CloseStatus(err)`, and `conn.SetReadLimit(n)`; the default read limit is 32 KiB, so every connection calls `SetReadLimit(16 << 20)`.
