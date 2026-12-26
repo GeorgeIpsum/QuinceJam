@@ -18,7 +18,7 @@ import {
 } from "@quincejam/protocol/rpc";
 import { BLOB_RETRY_MS, FLUSH_DELAY_MS, SNAPSHOT_CHUNK_BYTES } from "../constants";
 import type { RtEnv } from "../env";
-import { errorResponse, requestIdOf, upgradeRequired } from "../http";
+import { errorResponse, readBody, requestIdOf, upgradeRequired } from "../http";
 import { abortObject } from "../internal";
 import type { SyncEngine } from "../sync/engine";
 import { LoroEngineFactory } from "../sync/loro-engine";
@@ -355,9 +355,10 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
 
   private async postUpdate(request: Request, boardId: string, rid: string): Promise<Response> {
     const { claims } = await this.authorize(request, boardId);
-    const bytes = new Uint8Array(await request.arrayBuffer());
-    if (bytes.length > MAX_FRAME_BYTES) throw new QjError("PAYLOAD_TOO_LARGE");
     const { sub: uid, role, lim } = claims;
+    // Before the body: only an editor can make the room read one, and never more than one frame.
+    if (!canEdit(role)) throw new QjError("READ_ONLY");
+    const bytes = await readBody(request, MAX_FRAME_BYTES);
     await this.acceptUpdate(bytes, { uid, role, lim, rid });
     return Response.json({ accepted: true }, { status: 202 });
   }

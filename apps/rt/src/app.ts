@@ -9,7 +9,7 @@ import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { createMiddleware } from "hono/factory";
 import type { RtEnv } from "./env";
-import { errorResponse, requestIdOf, upgradeRequired } from "./http";
+import { errorResponse, refuseOversized, requestIdOf, upgradeRequired } from "./http";
 import { registerInternal } from "./internal";
 import { authenticate } from "./ticket";
 
@@ -60,10 +60,8 @@ export function createRtApp(opts?: { sink?: (line: string) => void }): Hono<RtAp
   app.post("/v1/boards/:boardId/updates", async (c) => {
     const id = c.req.param("boardId");
     await authenticate(c.req.raw, c.env, { id, modes: ["hosted"] });
-    // A body without the header is measured by the object.
-    if (Number(c.req.header("Content-Length")) > MAX_FRAME_BYTES) {
-      throw new QjError("PAYLOAD_TOO_LARGE");
-    }
+    // A body without the header is measured by the object, which reads it up to the limit.
+    refuseOversized(c.req.raw, MAX_FRAME_BYTES);
     return forward(c, c.env.BOARD_ROOM, id);
   });
 

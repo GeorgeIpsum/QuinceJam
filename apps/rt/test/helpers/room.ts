@@ -112,6 +112,30 @@ export function alarmIn(stub: DurableObjectStub): Promise<number | null> {
   });
 }
 
+/**
+ * A request body of unknown length, so it is sent without Content-Length. `pulled` counts the chunks
+ * that were asked for, which shows how far the receiver read.
+ */
+export function streamOf(chunks: Uint8Array[]): {
+  body: ReadableStream<Uint8Array>;
+  state: { pulled: number };
+} {
+  const state = { pulled: 0 };
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      const chunk = chunks[state.pulled++];
+      if (chunk) controller.enqueue(chunk);
+      else controller.close();
+    },
+  });
+  return { body, state };
+}
+
+/** 64 MiB in chunks of 64 KiB: 16 of them fill one frame of MAX_FRAME_BYTES. */
+export function endlessStream() {
+  return streamOf(Array.from({ length: 1_024 }, () => new Uint8Array(65_536)));
+}
+
 function stubOf<T extends Rpc.DurableObjectBranded>(
   ns: DurableObjectNamespace,
   name: string,

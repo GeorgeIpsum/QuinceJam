@@ -8,7 +8,7 @@ import { uuidv7 } from "uuidv7";
 import { expect, it } from "vitest";
 import type { SocketAttachment } from "../src/ws/sockets";
 import { edit, newDoc, textOf } from "./helpers/loro";
-import { alarmIn, boardDo, open, settled, ticket } from "./helpers/room";
+import { alarmIn, boardDo, endlessStream, open, settled, streamOf, ticket } from "./helpers/room";
 import { captureEvents } from "./helpers/spies";
 
 const url = (id: string, leaf: string) => `http://rt.test/v1/boards/${id}/${leaf}`;
@@ -209,4 +209,29 @@ it("POST updates ingests, fans out, schedules a flush, and maps every rejection"
   expect((await boardDo(id).fetch(url(id, "nope"), { headers: await bearer(id) })).status).toBe(
     404,
   );
+});
+
+it("POST updates reads no body from a viewer and at most one frame from a stream without Content-Length", async () => {
+  const id = uuidv7();
+  const watcher = await open(id, { role: "viewer" });
+  const post = async (body: ReadableStream<Uint8Array>, who = {}) =>
+    boardDo(id).fetch(url(id, "updates"), { method: "POST", headers: await bearer(id, who), body });
+  const codeOf = async (res: Response) => [
+    res.status,
+    ((await res.json()) as { code: string }).code,
+  ];
+
+  const tooLarge = endlessStream();
+  expect(await codeOf(await post(tooLarge.body))).toEqual([413, "PAYLOAD_TOO_LARGE"]);
+  expect(tooLarge.state.pulled).toBeLessThanOrEqual(32); // one frame and what the runtime read ahead
+
+  const fromViewer = endlessStream();
+  expect(await codeOf(await post(fromViewer.body, { role: "viewer" }))).toEqual([403, "READ_ONLY"]);
+  expect(fromViewer.state.pulled).toBeLessThan(16);
+
+  // A stream within the limit is an update like any other.
+  const u = edit(newDoc(1), "hello");
+  const small = streamOf([u.subarray(0, 5), u.subarray(5)]);
+  expect((await post(small.body)).status).toBe(202);
+  expect((await watcher.next("update")).bytes).toEqual(u);
 });

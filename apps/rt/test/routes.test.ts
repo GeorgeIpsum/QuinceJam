@@ -7,7 +7,7 @@ import { expect, it, vi } from "vitest";
 import { createRtApp } from "../src/app";
 import { abortObject } from "../src/internal";
 import { edit, newDoc, textOf } from "./helpers/loro";
-import { boardDo, open, ticket } from "./helpers/room";
+import { boardDo, endlessStream, open, ticket } from "./helpers/room";
 import { TestSocket } from "./helpers/socket";
 
 const rt = (path: string, init?: RequestInit) =>
@@ -86,6 +86,15 @@ it("snapshot and updates work through the Worker, with CORS for the web origin a
     body: new Uint8Array(1_048_577),
   });
   expect([big.status, await codeOf(big)]).toEqual([413, "PAYLOAD_TOO_LARGE"]);
+  // Without Content-Length the Worker has nothing to judge; the object stops reading at the limit.
+  const stream = endlessStream();
+  const streamed = await rt(`/v1/boards/${id}/updates`, {
+    method: "POST",
+    headers: auth,
+    body: stream.body,
+  });
+  expect([streamed.status, await codeOf(streamed)]).toEqual([413, "PAYLOAD_TOO_LARGE"]);
+  expect(stream.state.pulled).toBeLessThanOrEqual(32);
 });
 
 it("unknown paths get the standard 404 body", async () => {
