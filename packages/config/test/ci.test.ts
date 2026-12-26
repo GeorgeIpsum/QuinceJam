@@ -146,6 +146,13 @@ describe("the verify job", () => {
     expect(steps.find((s) => s.uses?.startsWith("actions/setup-go@"))?.with).toMatchObject({
       "go-version-file": "go.work",
     });
+    // setup-go would key its cache on a root go.mod, which this layout does not have.
+    for (const job of ["verify", "deps"]) {
+      const setupGo = stepsOf(job).find((s) => s.uses?.startsWith("actions/setup-go@"));
+      expect(
+        setupGo?.with?.cache === false || "cache-dependency-path" in (setupGo?.with ?? {}),
+      ).toBe(true);
+    }
     const runs = runsOf("verify");
     expect(runs).toContain("rustup toolchain install");
     expect(runs).toContain("pnpm install --frozen-lockfile");
@@ -220,7 +227,6 @@ describe("the deps job", () => {
       "go-version-file": "go.work",
     });
     const modules = named("deps", "Go modules are verified and tidy")?.run ?? "";
-    expect(modules).toContain("for dir in $(go list -m -f '{{.Dir}}'); do");
     expect(modules).toContain("GOWORK=off go mod verify && GOWORK=off go mod tidy -diff");
     const scan = named("deps", "govulncheck");
     expect(String(scan?.env?.GOVULNCHECK_VERSION)).toMatch(/^v\d+\.\d+\.\d+$/);
@@ -238,6 +244,22 @@ describe("the deps job", () => {
     expect(build).toBeGreaterThan(-1);
     expect(local).toBeGreaterThan(build);
     expect(run).toBeGreaterThan(local);
+  });
+
+  it("stops when the Go module list cannot be read, and never loops over nothing", () => {
+    for (const name of ["Go modules are verified and tidy", "govulncheck"]) {
+      const script = (named("deps", name)?.run ?? "").split("\n").map((line) => line.trim());
+      expect(script[0], name).toBe("set -euo pipefail");
+      // `set -e` stops on a failing command substitution in an assignment, not in the word list
+      // of `for`, where a failing `go list` would leave the loop with nothing to check.
+      const list = script.indexOf(`dirs="$(go list -m -f '{{.Dir}}')"`);
+      expect(list, name).toBeGreaterThan(-1);
+      expect(script[list + 1], name).toBe(
+        '[ -n "$dirs" ] || { echo "::error::go list -m returned no module"; exit 1; }',
+      );
+      expect(script[list + 2], name).toBe("for dir in $dirs; do");
+      expect(script.join("\n"), name).not.toMatch(/for \w+ in \$\(/);
+    }
   });
 
   it("checks Cargo.lock against the RustSec advisories with deny.toml", () => {

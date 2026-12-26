@@ -38,6 +38,10 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.work
+          # setup-go keys its cache on a go.mod at the repository root, and the
+          # modules live under go/. Set `cache-dependency-path: go/*/go.mod`
+          # in place of this line when a module has dependencies to cache.
+          cache: false
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
       # The three tools that build packages/doc-engine-wasm. wasm-pack downloads
@@ -122,12 +126,16 @@ jobs:
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.work
-          # No module has a dependency yet, so there is no go.sum to key a cache on.
+          # See the verify job.
           cache: false
       - name: Go modules are verified and tidy
         run: |
           set -euo pipefail
-          for dir in $(go list -m -f '{{.Dir}}'); do
+          # An assignment, so that a failing `go list` stops the step. In the word
+          # list of `for` it would not, and the loop would check nothing.
+          dirs="$(go list -m -f '{{.Dir}}')"
+          [ -n "$dirs" ] || { echo "::error::go list -m returned no module"; exit 1; }
+          for dir in $dirs; do
             echo "::group::${dir#"$GITHUB_WORKSPACE"/}"
             (cd "$dir" && GOWORK=off go mod verify && GOWORK=off go mod tidy -diff)
             echo "::endgroup::"
@@ -143,7 +151,9 @@ jobs:
           # the module and the toolchain against the Go checksum database.
           GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
           export GOTOOLCHAIN=local
-          for dir in $(go list -m -f '{{.Dir}}'); do
+          dirs="$(go list -m -f '{{.Dir}}')"
+          [ -n "$dirs" ] || { echo "::error::go list -m returned no module"; exit 1; }
+          for dir in $dirs; do
             echo "::group::${dir#"$GITHUB_WORKSPACE"/}"
             "$RUNNER_TEMP/bin/govulncheck" -C "$dir" ./...
             echo "::endgroup::"
