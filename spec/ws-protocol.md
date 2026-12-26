@@ -46,6 +46,7 @@ Byte 0 of every binary message is the frame type. The body is everything after i
 - `Peer` is `{ cid: string, uid: string, role: Role, anon: boolean }`.
 - `Role` is `"owner"`, `"editor"`, `"commenter"` or `"viewer"`. `Mode` is `"hosted"`, `"e2e"`, `"ephemeral"` or `"peer"`.
 - `HELLO` is the first frame on every socket. `HELLO.cid` is the receiver's own client id, and `HELLO.peers` lists the other live sockets of the room, never the receiver.
+- A board room can send `HELLO` again on an open socket, to make the client sync anew (section 5). A client handles every `HELLO` the same way and replaces its peer list with `HELLO.peers`.
 - `HELLO.codec` names the engine that produced the raw bytes. It is `loro-v1`.
 - An accepted `UPDATE` goes to every other socket of the room with its payload byte for byte. It is never echoed to its sender.
 
@@ -70,7 +71,13 @@ New frame types take new type bytes. Existing MessagePack bodies only gain optio
 
 There are no acknowledgements. Clients batch local operations every 50 to 100 ms into one `UPDATE`.
 
-The server persists every 2 seconds, so a crash can lose the last 2 seconds of updates it had already relayed. After any reconnect a client sends `SYNC` and re-sends the local updates it has not seen reflected in the server's version vector. Importing an update twice is harmless.
+The server persists every 2 seconds, so a crash can lose the last 2 seconds of updates it had already relayed. After every `HELLO` a client that may edit therefore sends `SYNC` and then, if its document holds anything that `HELLO.vv` does not cover, one `UPDATE` with all of it, whoever wrote it (`doc.export({ mode: "update", from })` with the decoded `vv`). Importing an update twice is harmless.
+
+### Resync
+
+An `UPDATE` can depend on changes the server does not have. That happens after an earlier `UPDATE` of the same client was refused (section 6), and after the server lost updates it had not persisted yet. The server cannot apply such an `UPDATE`, so it does not relay or store it. It sends no `ERROR`. It sends the sender a new `HELLO` with its current version vector, and the client starts over at step 2: `SYNC`, then the one `UPDATE` described above. A client sends `SYNC` only in answer to a `HELLO`.
+
+That `UPDATE` can be refused in turn, when the board is still over its size limit. The client then keeps its changes and stops sending edits, because each one would only start another resync.
 
 The server relays `PRESENCE` without decoding or storing it. Receivers must tolerate an undecodable `PRESENCE` and drop it.
 
@@ -83,7 +90,7 @@ The server relays `PRESENCE` without decoding or storing it. Receivers must tole
 | Editors, ticket `lim.editors` | set by the plan | HTTP 429 `ENTITLEMENT_EXCEEDED` before the upgrade |
 | Board size, ticket `lim.bytes` | set by the plan | non-fatal `ERROR` with `ENTITLEMENT_EXCEEDED` for that `UPDATE` |
 
-The size limit is checked on every `UPDATE`, against the stored size plus everything not yet persisted plus the frame. A refused `UPDATE` is neither applied nor relayed.
+The size limit is checked on every `UPDATE`, against the stored size plus everything not yet persisted plus the frame. A refused `UPDATE` is neither applied nor relayed. The client's later edits depend on it, so they are answered with a resync (section 5) and not with another `ERROR`.
 
 ## 7. Errors
 
@@ -105,12 +112,21 @@ Non-fatal codes:
 | `ENTITLEMENT_EXCEEDED` | An `UPDATE` that would exceed the board size limit. |
 | `NOT_FOUND` | Signaling only: `SIGNAL.to` names a client that is not connected. |
 
+Fatal codes:
+
+| Code | When | Close code that follows |
+|---|---|---|
+| `REVOKED` | The user's access to the board was revoked. | 4401 |
+| `INTERNAL` | The server failed while it handled a frame of this socket. | 1011 |
+
+Every other close comes without an `ERROR` frame.
+
 Close codes:
 
 | Close code | Meaning |
 |---|---|
 | 4401 | Access was revoked or the socket is no longer authorized. |
-| 4410 | The room is closed: the Signaling host left. |
+| 4410 | The Signaling room is closed: its host left, or the server closed the room. |
 | 1008 | Too many frames per second. |
 | 1009 | A frame was too large. |
 | 1011 | Internal error. |
@@ -121,6 +137,8 @@ Close codes:
 - `owner` and `editor` may send `UPDATE`. Every role may send `SYNC`, `SNAPSHOT_REQ` and `PRESENCE`.
 - `cid` identifies one client, `uid` one user. Both come from the ticket.
 - A new socket with the same `cid` and the same user replaces the old one, which is closed with 1000 `replaced`. The other clients see no `LEAVE`, and no second editor slot is taken. The same `cid` under another user is refused with `CONFLICT`.
+- The other clients do get a second `JOIN` for the replaced `cid`, which they already list. A client therefore keeps its peers by `cid`: a `JOIN` adds the peer or overwrites the entry it has.
+- `LEAVE` can arrive more than once for one `cid`, and for a `cid` the client does not list. A client removes the peer if it has one and ignores the frame otherwise.
 
 ## 9. Signaling rooms
 
@@ -132,17 +150,21 @@ A Signaling room passes connection setup between peers and stores nothing. Its t
 - With `to`, a `SIGNAL` goes to that client. Without `to`, it goes from a guest to the host, and from the host to every guest.
 - The server always sets `from` to the sender's `cid` and overwrites any value the sender put there.
 - When the host leaves, every guest is closed with 4410.
+- The server can close a room itself. Every socket in it, the host's too, is then closed with 4410, and the close reason says why.
 
 ## 10. REST on rt
 
 `GET /v1/boards/{boardId}/snapshot` returns the current document as `application/octet-stream`. The ticket is sent as `Authorization: Bearer <ticket>` or as the query parameter `ticket`.
 
-`POST /v1/boards/{boardId}/updates` applies one update without a WebSocket. The ticket is sent the same way and the request body is the raw update bytes. The answer is 202 with `{ "accepted": true }`, or the standard error:
+`POST /v1/boards/{boardId}/updates` applies one update without a WebSocket. The ticket is sent the same way and the request body is the raw update bytes, at most 1,048,576 of them. The answer is 202 with `{ "accepted": true }`, or the standard error:
 
-| Status | Code |
-|---|---|
-| 400 | `BAD_UPDATE` |
-| 401 | `TICKET_INVALID`, `TICKET_EXPIRED` |
-| 403 | `READ_ONLY` |
-| 413 | `PAYLOAD_TOO_LARGE` |
-| 429 | `ENTITLEMENT_EXCEEDED` |
+| Status | Code | When |
+|---|---|---|
+| 400 | `BAD_UPDATE` | The engine cannot import the bytes. |
+| 401 | `TICKET_INVALID`, `TICKET_EXPIRED` | As for an upgrade. |
+| 403 | `READ_ONLY` | The role may not edit. The body is not read. |
+| 409 | `CONFLICT` | The update depends on changes the server does not have. Nothing of it is applied, relayed or stored. |
+| 413 | `PAYLOAD_TOO_LARGE` | The body is larger than one frame. A body sent without `Content-Length` is read up to that size and no further. |
+| 429 | `ENTITLEMENT_EXCEEDED` | The update would exceed the board size limit. |
+
+After a 409 the caller reads the snapshot and posts one update with everything the server lacks, as a WebSocket client does after `HELLO`.
