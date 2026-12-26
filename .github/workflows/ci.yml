@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 # Job names are status check names. Nothing in this file makes them required: the
-# `main-pull-requests` ruleset of docs/repository-settings.md does, once the owner
-# has created it, and it lists them by name. Keep them short and stable.
+# `main-pull-requests` ruleset of docs/repository-settings.md does, and it lists
+# them by name. Keep them short and stable.
 # Every action is a full release tag, locked to its commit in actions.lock (run
 # `gh actions-lock` after changing a `uses:` line). Every archive a step downloads
 # with curl is a pinned version, checked against a SHA-256 before anything in it

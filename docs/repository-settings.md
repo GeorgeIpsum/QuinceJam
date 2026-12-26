@@ -39,9 +39,9 @@ The order matters. Gate A is in place. Gate B has two settings that reject every
 
 ## Gate B: after this security set is pushed
 
-Until B1 exists, nothing requires a pull request or a green check: `main` accepts a direct signed push from anyone with write access, and a pull request can be merged while a job is red. Until B2 and B3 exist, `actions.lock` is checked only by the `workflows` job, which a pull request can edit.
+B1 to B3 are in place. Before B1, nothing required a pull request or a green check. Before B2 and B3, `actions.lock` was checked only by the `workflows` job, which a pull request can edit. Not yet seen under B2 and B3: a run on `main`, a Dependabot run and a code scanning run.
 
-- [ ] **B1. Ruleset `main-pull-requests`: pull requests and required checks.** Not created yet (`gh api repos/GeorgeIpsum/QuinceJam/rulesets` lists `main` and `release-tags` only).
+- [x] **B1. Ruleset `main-pull-requests`: pull requests and required checks.** Created on 2026-12-26 (id 30536191), after the four jobs had reported on pull request 1.
 
   When: after the four jobs have reported once on a pull request, so that the names exist as checks.
 
@@ -60,7 +60,7 @@ Until B1 exists, nothing requires a pull request or a green check: `main` accept
   - Verify: the pull request page lists the four checks as required; a normal signed push to `main` by the owner still succeeds and shows in `gh api repos/GeorgeIpsum/QuinceJam/rulesets/rule-suites --jq '.[0] | {ref, result}'`.
   - When a job is added to or removed from `ci.yml`, update the list above and the ruleset together (`gh api -X PUT repos/GeorgeIpsum/QuinceJam/rulesets/<id> --input -` with the whole body).
 
-- [ ] **B2. Allowed actions and required pinning.** Currently `{"enabled":true,"allowed_actions":"all","sha_pinning_required":false}`.
+- [x] **B2. Allowed actions and required pinning.** Set on 2026-12-26 to `selected` with `sha_pinning_required` true, ahead of the order below: the run of pull request 1 was repeated under it and all four jobs passed.
 
   When: after `actions.lock` is on `main` and a run there is green. Earlier, the pinning rule rejects every run.
 
@@ -78,7 +78,7 @@ Until B1 exists, nothing requires a pull request or a green check: `main` accept
   - Rollback, if a job fails at startup with a policy error (note which action was refused): `gh api -X PUT repos/GeorgeIpsum/QuinceJam/actions/permissions -F enabled=true -f allowed_actions=all -F sha_pinning_required=false`
   - A workflow that adds an action GitHub does not own needs its pattern here before it can run. Plan 08 adds several.
 
-- [ ] **B3. Actions policy `require-lockfile`.** Currently none (`{"total_count":0,"policies":[]}`). Do it last.
+- [x] **B3. Actions policy `require-lockfile`.** Created on 2026-12-26 (id 41258); the run of pull request 1 was repeated under it and all four jobs passed. It was done last.
 
   B2 is satisfied by the lockfile, but a workflow that is not in the lockfile and uses commit SHAs passes B2 as well. This policy blocks every workflow that `actions.lock` does not list. There is no trial mode on this plan: it goes straight to active.
 
