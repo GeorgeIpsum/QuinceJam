@@ -16,3 +16,9 @@ packages/doc-engine-wasm/pkg/*
 !packages/doc-engine-wasm/pkg/*.d.ts
 go/loadgen/loadgen
 go/mailrelay/mailrelay
+
+# keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
