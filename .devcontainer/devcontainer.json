@@ -8,7 +8,7 @@
       "profile": "minimal",
       "targets": "wasm32-unknown-unknown"
     },
-    "ghcr.io/devcontainers/features/go:1": { "version": "1.25" },
+    "ghcr.io/devcontainers/features/go:1": { "version": "1.26.12" },
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
   "forwardPorts": [5173, 8787],

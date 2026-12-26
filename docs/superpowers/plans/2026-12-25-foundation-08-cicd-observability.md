@@ -6,7 +6,7 @@
 
 **Architecture:** Five GitHub workflows share one composite setup action. Anything with logic (lifecycle rule, size gate, seed, rollout, smoke, probes) is a typed script with unit tests, so YAML only sequences commands; the workflows themselves are tested by parsing the YAML and asserting the spec's exact values. The three spec-named scripts live in `tools/scripts`; everything else operational lives in one new workspace member, `tools/ops` (`@quincejam/ops`). Observability work is two files in `@quincejam/log` (`sentry.ts`, `otel.ts`) plus verification of call sites that Plans 03 to 05 already wrote.
 
-**Tech Stack:** GitHub Actions, wrangler 4.116.0, `cloudflare/wrangler-action@v4`, Turborepo 2.11.17 with the self-hosted remote cache, Neon branch actions, vitest 4.1.12, `@cloudflare/vitest-pool-workers` 0.19.1, `@playwright/test` 1.66.1, `@sentry/cloudflare` 11.29.0, `loro-crdt` 1.17.1, Docker buildx, Go 1.25 (`go/loadgen`), Rust stable (`qj` release binaries).
+**Tech Stack:** GitHub Actions, wrangler 4.116.0, `cloudflare/wrangler-action@v4`, Turborepo 2.11.17 with the self-hosted remote cache, Neon branch actions, vitest 4.1.12, `@cloudflare/vitest-pool-workers` 0.19.1, `@playwright/test` 1.66.1, `@sentry/cloudflare` 11.29.0, `loro-crdt` 1.17.1, Docker buildx, Go 1.26.12 (`go/loadgen`), Rust stable (`qj` release binaries).
 
 **Spec:** `/Users/g1n/lib/QuinceJam/docs/superpowers/specs/2026-10-31-foundation-design.md` (sections 11, 12, 15, 17, and the `docs/adr` line of section 3) and the shared contract `/Users/g1n/lib/QuinceJam/docs/superpowers/plans/2026-12-25-foundation-00-index.md` (binding; called "the contract" below).
 
@@ -20,7 +20,7 @@ Plan 01 wrote a minimal `ci.yml`; Task 16 replaces it.
 
 ## Global Constraints
 
-- Toolchain: Node 22.24.0 (`.node-version`), pnpm 10.34.10 (`packageManager`), Go 1.25, Rust stable with target `wasm32-unknown-unknown`, Turborepo 2.11.17, wrangler 4.116.0 (spec floor: at or above 4.107, the first release with `exports`).
+- Toolchain: Node 22.24.0 (`.node-version`), pnpm 10.34.10 (`packageManager`), Go 1.26.12 (`go.work`; index D25), Rust stable with target `wasm32-unknown-unknown`, Turborepo 2.11.17, wrangler 4.116.0 (spec floor: at or above 4.107, the first release with `exports`).
 - No dependency version is typed by hand. Every npm dependency is `"catalog:"`; this plan appends exactly one catalog entry, `jsonc-parser: 3.3.1`.
 - File ownership (contract 1.3): this plan owns `.github/workflows/**`, `tools/scripts/{check-do-lifecycle,size-report,seed-plans}.ts`, `docs/adr/**`, `docs/runbooks/**`. It may extend `packages/log/src/sentry.ts` and add `packages/log/src/otel.ts`. It never edits another plan's file except at the seams named in Part B's preamble and in Tasks 10, 11, 12 and 21, each of which is a one-line or one-block addition.
 - `qj-rt` is always deployed with plain `wrangler deploy`. It never uses `wrangler versions upload` or a percentage split. That is this plan's rule, not a hard platform limit (wrangler 4.116.0 source, checked 2026-12-25): declarative DO `exports` are reconciled only when a version is deployed, so an uploaded version whose binding names a class that is not provisioned yet is rejected ("A Durable Object binding references a class declared in `exports` but not yet provisioned"), and every version in a percentage-split deployment must declare identical `exports`; a version that changes them has to go out at 100% first. `qj-api` and `qj-web` use versions.
@@ -1550,7 +1550,7 @@ Shared rules for all five workflows (asserted in `tools/ops/test/workflows.test.
 **Interfaces:**
 - Consumes: root scripts `db:up`, `db:migrate`, `db:seed`, `gen:check`, `size`, `test:e2e` (contract section 7); `check-do-lifecycle.ts` (Task 6); `smoke check-migrations` (Task 9); `test:integration` (Task 14).
 - Produces:
-  - Composite action, steps in order: `pnpm/action-setup@v6` (no version input; it reads `packageManager`), `actions/setup-node@v7` (`node-version-file: .node-version`, `cache: pnpm`), `dtolnay/rust-toolchain@stable` (`targets: wasm32-unknown-unknown`, `components: clippy, rustfmt`), `Swatinem/rust-cache@v2`, `actions/setup-go@v7` (`go-version: "1.25"`, `cache-dependency-path: go/*/go.sum`), `astral-sh/setup-uv@v10.4.2` (no inputs; `uv` downloads the interpreter that `sdks/python/pyproject.toml` asks for), `run: pnpm install --frozen-lockfile` (`shell: bash`). `uv` is part of the shared setup because Plan 06's `pnpm gen` exits 3 with `gen-sdks: missing tool: uv` without it (the Python SDK is generated through `uvx`), and `@quincejam/gen#test` runs the Python SDK tests with `uv run`; without it the drift check and the test task of the `verify` job cannot pass on a clean runner.
+  - Composite action, steps in order: `pnpm/action-setup@v6` (no version input; it reads `packageManager`), `actions/setup-node@v7` (`node-version-file: .node-version`, `cache: pnpm`), `dtolnay/rust-toolchain@stable` (`targets: wasm32-unknown-unknown`, `components: clippy, rustfmt`), `Swatinem/rust-cache@v2`, `actions/setup-go@v7` (`go-version-file: go.work`, which names the exact patch release, and `cache-dependency-path: go/*/go.sum`), `astral-sh/setup-uv@v10.4.2` (no inputs; `uv` downloads the interpreter that `sdks/python/pyproject.toml` asks for), `run: pnpm install --frozen-lockfile` (`shell: bash`). `uv` is part of the shared setup because Plan 06's `pnpm gen` exits 3 with `gen-sdks: missing tool: uv` without it (the Python SDK is generated through `uvx`), and `@quincejam/gen#test` runs the Python SDK tests with `uv run`; without it the drift check and the test task of the `verify` job cannot pass on a clean runner.
   - `ci.yml`: `on: { pull_request: {}, push: { branches: [main] } }`; `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: ${{ github.event_name == 'pull_request' }} }`; `permissions: { contents: read }`; four jobs:
 
   | Job | `if` | Steps after checkout and setup |
@@ -1572,12 +1572,12 @@ const inOrder = (haystack: string[], needles: string[]) => {
 };
 
 describe("setup action", () => {
-  it("installs pnpm 10, Node 22, Rust stable with wasm32, Go 1.25, uv and the frozen lockfile", () => {
+  it("installs pnpm 10, Node 22, Rust stable with wasm32, the Go of go.work, uv and the frozen lockfile", () => {
     const s = loadYaml(".github/actions/setup/action.yml").runs.steps as Step[];
     expect(s.map((x) => x.uses ?? x.run)).toEqual(["pnpm/action-setup@v6", "actions/setup-node@v7", "dtolnay/rust-toolchain@stable", "Swatinem/rust-cache@v2", "actions/setup-go@v7", "astral-sh/setup-uv@v10.4.2", "pnpm install --frozen-lockfile"]);
     expect(s[1]!.with).toMatchObject({ "node-version-file": ".node-version", cache: "pnpm" });
     expect(s[2]!.with).toMatchObject({ targets: "wasm32-unknown-unknown" });
-    expect(s[4]!.with).toMatchObject({ "go-version": "1.25" });
+    expect(s[4]!.with).toMatchObject({ "go-version-file": "go.work" });
     expect(read(".node-version").trim()).toMatch(/^22\./);
     expect(JSON.parse(read("package.json")).packageManager).toMatch(/^pnpm@10\./);
   });

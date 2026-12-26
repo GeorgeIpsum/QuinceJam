@@ -13,7 +13,7 @@ Pick one of two ways to get the tools.
 - Node 22, at the version in `.node-version`.
 - pnpm, through corepack, so that `pnpm` resolves to the `packageManager` version in `package.json`.
 - Rust, through `rustup`. A Homebrew `rust` formula does not work: it ignores `rust-toolchain.toml` and has no wasm32 target.
-- Go 1.25.
+- Go 1.26.12, the version in `go.work`.
 - `wasm-pack` 0.15.2, installed with Cargo (below).
 - Docker, for the local Postgres and the self-host stack.
 
@@ -148,7 +148,7 @@ pnpm turbo run lint check test build
 - Versions Dependabot does not update, bumped by hand:
   - `.node-version`, together with the Node version in `.devcontainer/devcontainer.json` and `engines.node` in `package.json`.
   - `packageManager` in `package.json`, together with `pnpmVersion` in the devcontainer.
-  - The Go version in `go.work`, in the three `go.mod` files and in the devcontainer.
+  - The Go version in `go.work`, in the three `go.mod` files and in the devcontainer: one exact patch release of a line Go still supports, the same in all five places. Raise it when a newer patch is out or when `govulncheck` reports the standard library.
   - The `pnpm.overrides` pair in `package.json`, which must equal the catalog versions of `workerd` and `miniflare`.
   - The three `miniflare>` entries of `pnpm.overrides`. Miniflare 4 requires `sharp`, `undici` and `ws` at exact versions that have high advisories; the entries replace them with patched versions of the same release lines. Raise an entry when `pnpm audit` reports its package again, and delete all three with the move to Miniflare 5.
   - The base image of the devcontainer.

@@ -57,9 +57,12 @@ describe("Cargo workspace", () => {
 });
 
 describe("Go workspace", () => {
-  it("uses Go 1.25 and the three modules", () => {
+  // An exact patch release of a supported Go line: setup-go installs exactly this one, and
+  // govulncheck scans its standard library. A bare `go 1.26` would float to the newest patch.
+  it("pins Go 1.26.12 and the three modules", () => {
     const work = readText("go.work");
-    expect(work).toMatch(/^go 1\.25(\.0)?$/m); // `go get` rewrites the line to 1.25.0 once a dependency declares it (Plan 06)
+    expect(work).toMatch(/^go 1\.26\.12$/m);
+    expect(work).not.toMatch(/^toolchain /m); // one version, not a minimum plus a toolchain
     for (const dir of ["./go/sdk", "./go/loadgen", "./go/mailrelay"]) expect(work).toContain(dir);
   });
 
@@ -68,7 +71,8 @@ describe("Go workspace", () => {
     (name) => {
       const mod = readText(`go/${name}/go.mod`);
       expect(mod).toContain(`module github.com/GeorgeIpsum/QuinceJam/go/${name}\n`);
-      expect(mod).toMatch(/^go 1\.25(\.0)?$/m);
+      expect(mod).toMatch(/^go 1\.26\.12$/m);
+      expect(mod).not.toMatch(/^toolchain /m);
     },
   );
 });

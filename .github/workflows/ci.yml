@@ -145,12 +145,13 @@ jobs:
           GOVULNCHECK_VERSION: v1.11.0
         run: |
           set -euo pipefail
-          # govulncheck needs a newer Go than go.work names to build, so only the
-          # build may switch toolchains. The scan runs on the Go of go.work, whose
-          # standard library is what the modules are built with. `go install` checks
-          # the module and the toolchain against the Go checksum database.
-          GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          # Everything runs on the Go of go.work, whose standard library is what the
+          # modules are built with: setup-go sets GOTOOLCHAIN=local, and this keeps it
+          # so. A govulncheck that needs a newer Go then fails to build instead of
+          # scanning with another toolchain. `go install` checks the module against
+          # the Go checksum database.
           export GOTOOLCHAIN=local
+          GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
           dirs="$(go list -m -f '{{.Dir}}')"
           [ -n "$dirs" ] || { echo "::error::go list -m returned no module"; exit 1; }
           for dir in $dirs; do

@@ -15,8 +15,10 @@ describe("devcontainer", () => {
       profile: "minimal",
       targets: "wasm32-unknown-unknown",
     });
-    expect(feature("go:1")).toEqual({ version: "1.25" });
-    expect(readText("go.work")).toContain("go 1.25");
+    // The exact patch release of go.work, as the Node feature follows .node-version.
+    const go = readText("go.work").match(/^go (\d+\.\d+\.\d+)$/m)?.[1];
+    expect(go).toBeDefined();
+    expect(feature("go:1")).toEqual({ version: go });
     expect(feature("docker-in-docker:2")).toEqual({}); // pnpm db:up and pnpm selfhost:up run compose
   });
 

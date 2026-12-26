@@ -29,7 +29,7 @@ Each was reproduced against the pinned version; the reproduction is the source o
 | progenitor 0.17.1 rejects OpenAPI 3.1 (`invalid version: 3.1.0`) and requires a unique `operationId` on every operation. | Task 1 derives a 3.0.3 subset. |
 | `cargo progenitor` 0.17.1 panics on stable Rust (`Unstable("wrap_comments, normalize_doc_attributes")`): it needs a nightly rustfmt. | The Rust client is expanded by `progenitor::generate_api!` from the committed subset document. No generator binary is installed. |
 | `loro = "=1.17.1"` resolves `loro-internal` 1.21.3, which fails to compile against it. `cargo update -p loro-internal --precise 1.17.1` fixes it. | Task 10 step 1 checks the lockfile. |
-| `oapi-codegen/v2 v2.9.0`, `oapi-codegen/runtime v1.10.0` and `coder/websocket v1.8.17` each declare `go 1.26` in their `go.mod`, so a `go 1.25` module cannot require them. | Contract 3.3 (D25) pins the highest releases that build on Go 1.25, and this plan uses exactly those: `oapi-codegen/v2 v2.8.2`, `runtime v1.8.0`, `coder/websocket v1.8.15`, `msgpack/v5 v5.4.1`. |
+| `oapi-codegen/v2 v2.9.0`, `oapi-codegen/runtime v1.10.0` and `coder/websocket v1.8.17` each declare `go 1.26` in their `go.mod`. They were out of reach while the Go line was 1.25. | Contract 3.3 (D25) keeps the releases chosen then, and this plan uses exactly those: `oapi-codegen/v2 v2.8.2`, `runtime v1.8.0`, `coder/websocket v1.8.15`, `msgpack/v5 v5.4.1`. The Go line is now `go 1.26.12`, so the newer ones build too; raising them is a separate change. |
 | openapi-python-client 0.30.0 needs Python 3.11 or later and emits clients that import `httpx2`, not `httpx`. With `--meta none` the output path is the package directory itself, and it leaves a `.ruff_cache` directory inside. | Task 8 pins `httpx2` and removes the cache. |
 | tsdown 0.23.12 cannot bundle the declarations of a workspace package that is consumed as TypeScript source (`MISSING_EXPORT ... frames.d.ts`). With the sources inside the package it emits `dist/index.js`, `dist/index.d.ts`, `dist/realtime.js`, `dist/realtime.d.ts`. | The SDK inlines `@quincejam/protocol` by a generated verbatim copy under `sdks/ts/src/protocol/`. |
 | `@hono/mcp` 0.4.2 lists `hono-rate-limiter` as a peer but imports it only in type declarations of its auth router. | Do not install it; the missing-peer warning is expected. |
@@ -40,7 +40,7 @@ Each was reproduced against the pinned version; the reproduction is the source o
 ## Global Constraints
 
 - Contract names are binding: package names, binding names, signatures, route paths, DTO names, script names and test ids are copied exactly. A name this plan had to invent is listed in a task's Produces block.
-- pnpm 10.34.10, Node 22 (`>=22.18.0 <23`), Turborepo 2.11.17, Rust stable, Go 1.25 (`go 1.25` in every `go.mod`; `go 1.25.0` where `go get` writes the patch form, see Task 6).
+- pnpm 10.34.10, Node 22 (`>=22.18.0 <23`), Turborepo 2.11.17, Rust stable, Go 1.26.12 (`go 1.26.12` in `go.work` and in every `go.mod`, changed on 2026-12-25 after this plan was written, index D25). Where a task below says `go 1.25` or `go 1.25.0`, read `go 1.26.12`: no pinned dependency declares a newer Go, so `go get` and `go mod tidy` leave the line alone, and `packages/config/test/native.test.ts` pins it.
 - All npm versions are `"catalog:"`. This plan appends two catalog entries and changes none: `tsdown: 0.23.12`, `"@cfworker/json-schema": 4.2.0`.
 - `[workspace.dependencies]` entries appended by this plan: `chrono = { version = "0.4", default-features = false, features = ["serde"] }`, `uuid = { version = "1", features = ["serde", "v7"] }`, `anyhow = "1"`, `futures-util = "0.3"`, `serde_bytes = "0.11"`, `toml = "1"`, `httpmock = "0.9"`, `assert_cmd = "2"`, `predicates = "3"`.
 - ESM only, TypeScript `strict`, extensionless relative imports, Biome formatting (2 spaces, double quotes, semicolons, trailing commas, width 100).
@@ -742,12 +742,12 @@ git commit -m "feat(sdk): realtime board client with reconnect and frame limits"
   // ListAllBoards pages with limit 100 until next_cursor is absent.
   func ListAllBoards(ctx context.Context, c *ClientWithResponses, workspaceID *openapi_types.UUID) ([]Board, error)
   ```
-  `go.mod`: `module github.com/GeorgeIpsum/QuinceJam/go/sdk`, `go 1.25`, `tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen` at v2.8.2, `require github.com/oapi-codegen/runtime v1.8.0`. `oapi-codegen.yaml`: `package: sdk`, `output: client.gen.go`, `generate: { models: true, client: true }`.
+  `go.mod`: `module github.com/GeorgeIpsum/QuinceJam/go/sdk`, `go 1.26.12`, `tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen` at v2.8.2, `require github.com/oapi-codegen/runtime v1.8.0`. `oapi-codegen.yaml`: `package: sdk`, `output: client.gen.go`, `generate: { models: true, client: true }`.
 
 - [ ] **Step 1: Pin the tool, write the config, generate**
 
 Run: `cd go/sdk && go get -tool github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.2 && go get github.com/oapi-codegen/runtime@v1.8.0 && cd ../.. && GEN_ONLY=go bash tools/gen/gen-sdks.sh && grep -n "^go " go/sdk/go.mod`
-Expected: `client.gen.go` exists; the last line is `go 1.25.0`. Checked with the Go toolchain on 2026-12-25: `oapi-codegen/v2 v2.8.2` declares `go 1.25.0`, so `go get -tool` rewrites the `go` line of `go/sdk/go.mod` from `go 1.25` to `go 1.25.0` and, because the module is in the workspace, the `go` line of the root `go.work` as well. Keep both (`go mod tidy` and the next `go get` restore them if edited back, and a `go.work` below a member's version fails with `module ... listed in go.work file requires go >= 1.25.0`); Plan 01's `native.test.ts` accepts `go 1.25` and `go 1.25.0`. A `go 1.26` line means a dependency newer than the versions above slipped in: remove it.
+Expected: `client.gen.go` exists; the last line is `go 1.26.12`, unchanged. `oapi-codegen/v2 v2.8.2` declares `go 1.25.0`, which is below the line of `go/sdk/go.mod` and of the root `go.work`, so `go get -tool` rewrites neither. `packages/config/test/native.test.ts` accepts `go 1.26.12` and nothing else. A higher `go` line, or a `toolchain` line, means a dependency newer than the versions above slipped in: remove it.
 
 - [ ] **Step 2: Write the failing test** (`go/sdk/qj_test.go`)
 
@@ -1963,7 +1963,7 @@ git commit -m "feat(cli): qj board watch over the realtime protocol"
 
 **Files:**
 - Create: `go/loadgen/main.go`, `go/loadgen/config.go`, `go/loadgen/run.go`, `go/loadgen/client.go`, `go/loadgen/frames.go`, `go/loadgen/corpus.go`, `go/loadgen/stats.go`, and `_test.go` files for `config`, `frames`, `corpus`, `stats`, `run`
-- Modify: `go/loadgen/go.mod` (`go 1.25`, or `go 1.25.0` if `go mod tidy` raises it to match `go/sdk`; require `github.com/GeorgeIpsum/QuinceJam/go/sdk` (resolved through `go.work`), `github.com/coder/websocket v1.8.15`, `github.com/vmihailenco/msgpack/v5 v5.4.1`)
+- Modify: `go/loadgen/go.mod` (`go 1.26.12`; require `github.com/GeorgeIpsum/QuinceJam/go/sdk` (resolved through `go.work`), `github.com/coder/websocket v1.8.15`, `github.com/vmihailenco/msgpack/v5 v5.4.1`)
 
 **Interfaces:**
 - Consumes: `sdk.New`, `BoardsCreateWithResponse`, `BoardTicketCreateWithResponse`, `BoardsDeleteWithResponse`, `ErrorFromResponse` (Task 6); `corpus/corpus.msgpack` (Task 9), embedded with `//go:embed`. `coder/websocket`: `websocket.Dial(ctx, url, opts)`, `conn.Read(ctx)`, `conn.Write(ctx, websocket.MessageBinary, b)`, `conn.Close(websocket.StatusNormalClosure, "")`, `websocket.CloseStatus(err)`, and `conn.SetReadLimit(n)`; the default read limit is 32 KiB, so every connection calls `SetReadLimit(16 << 20)`.
@@ -2123,7 +2123,7 @@ Expected: FAIL, `undefined: percentile`, `undefined: Config`, `undefined: Run`.
 - [ ] **Step 4: Run the tests and see them pass**
 
 Run: `cd go/loadgen && go vet ./... && go test ./... && grep "^go " go.mod`
-Expected: `ok  github.com/GeorgeIpsum/QuinceJam/go/loadgen`; `go 1.25` or `go 1.25.0`, never `go 1.26`.
+Expected: `ok  github.com/GeorgeIpsum/QuinceJam/go/loadgen`; `go 1.26.12`, never a higher line.
 
 - [ ] **Step 5: Commit**
 

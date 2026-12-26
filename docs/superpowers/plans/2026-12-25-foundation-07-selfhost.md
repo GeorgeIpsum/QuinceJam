@@ -6,7 +6,7 @@
 
 **Architecture:** `apps/selfhost` is a Node 22 process that builds one Miniflare instance from operator environment variables: four product Workers loaded from the same `dist` bundles production deploys, plus a small AI shim Worker. Hostname routes or the web Worker's front door select the Worker; a `croner` ticker fires the two cron schedules through Miniflare's scheduled endpoint; secrets are generated once into `/data/secrets.json`. The only adapters are the three self-host drivers in `packages/adapters/src/selfhost` (S3 blobs, SMTP relay messenger, AI shim client); everything else is the Cloudflare code path running on the simulator.
 
-**Tech Stack:** Node 22, Miniflare 4.20260730.0 with workerd 1.20260730.1, croner 11, aws4fetch 1, esbuild 0.28.1, drizzle-kit, vitest 4, Go 1.25 (stdlib only) for `go/mailrelay`, Rust (clap, reqwest) for `qj selfhost doctor`, Docker Compose, Caddy 2.11, Postgres 18.
+**Tech Stack:** Node 22, Miniflare 4.20260730.0 with workerd 1.20260730.1, croner 11, aws4fetch 1, esbuild 0.28.1, drizzle-kit, vitest 4, Go 1.26.12 (stdlib only; index D25) for `go/mailrelay`, Rust (clap, reqwest) for `qj selfhost doctor`, Docker Compose, Caddy 2.11, Postgres 18.
 
 **Spec:** `/Users/g1n/lib/QuinceJam/docs/superpowers/specs/2026-10-31-foundation-design.md` (sections 9 and 6 "Self-host bootstrap") and the shared contract `/Users/g1n/lib/QuinceJam/docs/superpowers/plans/2026-12-25-foundation-00-index.md` (called "the index" below). The index is binding; where this plan names something the index does not define, the name is listed under "Names chosen here".
 
@@ -616,7 +616,7 @@ git commit -m "feat(adapters): s3 blobs driver over aws4fetch, bucket bootstrap"
 - Test: `go/mailrelay/server_test.go`, `go/mailrelay/render_test.go`, `go/mailrelay/smtp_test.go`
 
 **Interfaces:**
-- Consumes: nothing (Go stdlib only; `go.mod` stays `module github.com/GeorgeIpsum/QuinceJam/go/mailrelay`, `go 1.25`, no requirements).
+- Consumes: nothing (Go stdlib only; `go.mod` stays `module github.com/GeorgeIpsum/QuinceJam/go/mailrelay`, `go 1.26.12`, no requirements).
 - Produces the HTTP contract Task 5's driver calls:
 
 | Request | Response |
@@ -1882,7 +1882,7 @@ git commit -m "feat(cli): qj selfhost doctor"
 ```dockerfile
 # syntax=docker/dockerfile:1.7
 FROM node:22-bookworm AS build
-COPY --from=golang:1.25-bookworm /usr/local/go /usr/local/go
+COPY --from=golang:1.26.12-bookworm /usr/local/go /usr/local/go
 COPY --from=rust:1-bookworm /usr/local/cargo /usr/local/cargo
 COPY --from=rust:1-bookworm /usr/local/rustup /usr/local/rustup
 ENV CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup \
@@ -2117,7 +2117,7 @@ test("the image is node:22-slim, unprivileged, and pins the runtime through the 
   expect(dockerfile).toMatch(/^FROM node:22-slim AS runtime$/m);
   expect(dockerfile).toMatch(/^USER node$/m);
   expect(dockerfile).toContain("pnpm turbo run build");
-  expect(dockerfile).toContain("golang:1.25-bookworm");
+  expect(dockerfile).toContain("golang:1.26.12-bookworm");
   for (const app of ["web", "api", "rt", "jobs"]) expect(dockerfile).toContain(`cp -R apps/${app}/dist /out/dist/${app}`);   // bundles are copied, never rebuilt
   const pkg = JSON.parse(read("apps/selfhost/package.json"));
   expect(pkg.dependencies).toMatchObject({ miniflare: "catalog:", workerd: "catalog:" });

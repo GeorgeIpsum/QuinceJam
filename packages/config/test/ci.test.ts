@@ -231,19 +231,20 @@ describe("the deps job", () => {
     const scan = named("deps", "govulncheck");
     expect(String(scan?.env?.GOVULNCHECK_VERSION)).toMatch(/^v\d+\.\d+\.\d+$/);
     const script = (scan?.run ?? "").split("\n");
+    const local = script.indexOf("export GOTOOLCHAIN=local");
     const build = script.findIndex((line) =>
       line.endsWith(
         // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell expansion
-        'GOTOOLCHAIN=auto GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"',
+        'GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"',
       ),
     );
-    const local = script.indexOf("export GOTOOLCHAIN=local");
     const run = script.findIndex((line) => line.includes('govulncheck" -C "$dir" ./...'));
-    // Scanning under the toolchain that built the scanner would report on a standard
-    // library the modules are not built with.
-    expect(build).toBeGreaterThan(-1);
-    expect(local).toBeGreaterThan(build);
-    expect(run).toBeGreaterThan(local);
+    // One toolchain for the build and the scan, the Go of go.work: a scan under another one
+    // would report on a standard library the modules are not built with.
+    expect(local).toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(local);
+    expect(run).toBeGreaterThan(build);
+    expect(scan?.run).not.toContain("GOTOOLCHAIN=auto");
   });
 
   it("stops when the Go module list cannot be read, and never loops over nothing", () => {
