@@ -35,9 +35,14 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
-        # Pinned to one exact version, with loro-crdt on the npm side.
+        # As above: each gets a pull request of its own.
         exclude-patterns:
+          # Pinned to one exact version, with loro-crdt on the npm side.
           - loro
+          # CI, .devcontainer/post-create.sh and CONTRIBUTING.md install the
+          # wasm-bindgen CLI at the exact version of this crate in Cargo.lock,
+          # and `verify` fails while the two differ.
+          - wasm-bindgen
         update-types: ["minor", "patch"]
   # The exact Rust release in rust-toolchain.toml.
   - package-ecosystem: rust-toolchain

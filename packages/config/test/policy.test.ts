@@ -90,12 +90,21 @@ describe(".github/dependabot.yml", () => {
       "@cloudflare/workers-types",
       "loro-crdt",
     ]);
-    expect(Object.values(of("cargo")?.groups ?? {})[0]?.["exclude-patterns"]).toEqual(["loro"]);
+    expect(Object.values(of("cargo")?.groups ?? {})[0]?.["exclude-patterns"]).toEqual([
+      "loro",
+      "wasm-bindgen",
+    ]);
     const catalog = readYaml("pnpm-workspace.yaml").catalog;
     for (const name of Object.values(of("npm")?.groups ?? {})[0]?.["exclude-patterns"] ?? []) {
       expect(catalog[name], name).toBeDefined();
     }
     expect(readText("Cargo.toml")).toMatch(/^loro = "=\d+\.\d+\.\d+"$/m);
+    // The wasm-bindgen CLI is installed at the version of the crate in Cargo.lock, so an update
+    // of the crate fails `verify` until the CI step, the devcontainer and CONTRIBUTING.md follow.
+    expect(readText("Cargo.toml")).toMatch(/^wasm-bindgen = "\d+\.\d+\.\d+"$/m);
+    expect(readText(".github/workflows/ci.yml")).toContain(
+      'if [ "$locked" != "$WASM_BINDGEN_VERSION" ]; then',
+    );
     for (const ecosystem of ["npm", "cargo", "gomod"]) {
       expect(of(ecosystem)).not.toHaveProperty("ignore");
     }
