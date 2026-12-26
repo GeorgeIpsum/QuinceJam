@@ -131,6 +131,29 @@ describe("pnpm-workspace.yaml", () => {
     for (const { line, above } of entries) expect(above, line).toMatch(/^ {2}# \S/);
   });
 
+  it("ignores one advisory, on the zod 3 that only the vitest pool requires, with the reason", () => {
+    expect(ws.auditConfig).toEqual({ ignoreGhsas: ["GHSA-mrhx-c7xc-m3w5"] });
+    const lines = readText("pnpm-workspace.yaml").split("\n");
+    const entry = lines.indexOf("    - GHSA-mrhx-c7xc-m3w5");
+    expect(lines[entry - 1]).toMatch(/^ {4}# \S/);
+    // The advisory covers every zod below 4.6.6. The lockfile holds one such version, and the
+    // pool is its only dependent, so the ignore hides nothing a workspace package imports.
+    const lock = readYaml("pnpm-lock.yaml");
+    const zods = Object.keys(lock.packages).filter((k) => k.startsWith("zod@"));
+    expect(zods.sort()).toEqual(["zod@3.25.76", "zod@4.6.7"]);
+    const dependents = Object.entries<{ dependencies?: Record<string, string> }>(lock.snapshots)
+      .filter(([, snapshot]) => snapshot.dependencies?.zod === "3.25.76")
+      .map(([key]) => key.replace(/\(.*$/, ""));
+    expect(dependents).toEqual(["@cloudflare/vitest-pool-workers@0.19.1"]);
+    for (const importer of Object.values<Record<string, Record<string, { version: string }>>>(
+      lock.importers,
+    )) {
+      for (const group of Object.values(importer)) {
+        if (group.zod) expect(group.zod.version).toBe("4.6.7");
+      }
+    }
+  });
+
   it("exempts from the release-age rule only exact versions that the lockfile holds", () => {
     const lock = readText("pnpm-lock.yaml");
     for (const entry of (ws.minimumReleaseAgeExclude ?? []) as string[]) {

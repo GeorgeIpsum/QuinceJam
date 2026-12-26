@@ -74,6 +74,18 @@ allowBuilds:
   wasm-pack: true
   # Checks that the platform binary runs and links it in place of the JS launcher.
   workerd: true
+# Advisories that `pnpm audit` reports and does not fail on. An entry is one
+# advisory that has no fixed version on the release line the lockfile holds,
+# under a comment that says why it does not apply here. Everything else is fixed
+# by raising the version. (pnpm 11 renames the setting to audit.ignore.)
+auditConfig:
+  ignoreGhsas:
+    # zod, memory exhaustion while validating oversized collections. Fixed only
+    # in zod 4.6.6. @cloudflare/vitest-pool-workers 0.19.1 requires zod 3.25.76
+    # exactly and parses this repository's own test configuration with it, never
+    # outside input. Every other zod in the lockfile is the catalog version.
+    # Delete with the move to Miniflare 5, whose test plugin uses zod 4.
+    - GHSA-mrhx-c7xc-m3w5
 # Versions the catalog pins that were younger than three days when the setting
 # was added on 2026-12-25, with the packages they require at an exact version.
 # All of them are older than three days from 2026-12-28: delete this list then.
