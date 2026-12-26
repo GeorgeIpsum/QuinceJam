@@ -117,4 +117,45 @@ On a host install, get it first with `cargo install cargo-watch --locked`.
 
 `pnpm install` installs the lefthook pre-commit hook. It runs Biome on staged files, `cargo fmt --check`, `go vet` and `turbo run check --affected`.
 
-Commit messages follow Conventional Commits with the package as scope, for example `feat(api): add board export`.
+The whole gate, which CI also runs, needs the local Postgres:
+
+```bash
+pnpm db:up
+pnpm turbo run lint check test build
+```
+
+## Dependencies and supply chain
+
+- Every npm version is an exact version in the catalog of `pnpm-workspace.yaml`. A `package.json` says `catalog:` or `workspace:*` and nothing else. The conformance tests in `packages/config/test` pin the catalog entries the design depends on, so a change that moves one of them updates the test in the same pull request.
+- Installs use `pnpm install --frozen-lockfile`. `pnpm-workspace.yaml` refuses versions younger than three days (`minimumReleaseAge`), trust downgrades (`trustPolicy`; there are no exceptions, and adding one needs the maintainer's agreement), non-registry transitive dependencies (`blockExoticSubdeps`) and unreviewed build scripts (`strictDepBuilds`). For an urgent fix, add the exact `name@version` to `minimumReleaseAgeExclude` in the same pull request and say why. A name without a version, or a version the lockfile does not hold, fails the conformance tests. Delete the entry once the version is three days old.
+- A new dependency with a build script must be added to `allowBuilds` in `pnpm-workspace.yaml` with `true` or `false` and a comment line above it that gives the reason. `package.json` holds no build-script setting.
+- Dependabot (`.github/dependabot.yml`) checks every week: npm, the Cargo workspace, the Go workspace, the Dockerfile and the compose file under `dev/`, the devcontainer features and the GitHub Actions. It proposes a version once it has been out for 7 days (14 for a major of npm, Cargo or Go) and opens one pull request per ecosystem; for npm, Cargo and Go that pull request holds the minor and patch updates, and each major update comes alone. Security updates do not wait. A Dockerfile or compose file in a directory that file does not list fails the conformance tests: add the directory.
+- Actions are locked in `.github/workflows/actions.lock`. After adding or changing any `uses:` line, run `gh actions-lock` (GitHub CLI extension `github/gh-actions-lock`) and commit the lockfile. Never edit it by hand. Dependabot regenerates the matching lockfile entry in its own pull requests; if one arrives without it, run `gh actions-lock` on that branch.
+- CI lints workflows with actionlint and zizmor (pedantic persona). An ignore goes in `.github/zizmor.yml` with a reason.
+- Versions Dependabot does not update, bumped by hand:
+  - `.node-version`, together with the Node version in `.devcontainer/devcontainer.json` and `engines.node` in `package.json`.
+  - `packageManager` in `package.json`, together with `pnpmVersion` in the devcontainer.
+  - The Go version in `go.work`, in the three `go.mod` files and in the devcontainer.
+  - The `pnpm.overrides` pair in `package.json`, which must equal the catalog versions of `workerd` and `miniflare`.
+  - The base image of the devcontainer.
+- The Rust toolchain follows the stable channel (`rust-toolchain.toml`) and is not pinned to a version. Crate versions are pinned by `Cargo.lock`.
+
+## Secrets
+
+Never commit credentials, `.dev.vars` or `.env` files, keys or certificates. `.gitignore` covers them. The committed `.dev.vars.example` files hold fixed development values and nothing else.
+
+CI runs gitleaks over the whole history with `.gitleaks.toml`. A confirmed false positive is allowlisted there by its exact value, or by its fingerprint in `.gitleaksignore`, in both cases with a comment that gives the reason. GitHub secret scanning and push protection are enabled on the repository.
+
+## Commits
+
+Commit messages follow Conventional Commits with a scope: `type(scope): subject`, for example `feat(api): add board export`. The scope is the workspace member the change belongs to (`api`, `rt`, `db`, `qj-doc`, `go`), or the area for a change outside one (`ci`, `deps`, `spec`, `plans`, `repo`).
+
+Commits must be signed (GPG or SSH): `main` rejects unsigned commits, force pushes and deletion, and nobody is exempt.
+
+## Pull requests
+
+Changes arrive as pull requests against `main`. Every CI job must be green before a merge. Workflows of pull requests from outside contributors wait for the maintainer's approval before they run. The pull request template lists what to check. Changes are reviewed against the specs and plans in [docs/superpowers/](docs/superpowers/).
+
+## Security
+
+Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in public issues or pull requests.
