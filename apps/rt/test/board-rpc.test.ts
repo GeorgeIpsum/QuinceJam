@@ -211,6 +211,30 @@ it("POST updates ingests, fans out, schedules a flush, and maps every rejection"
   );
 });
 
+it("POST updates answers 409 CONFLICT for an update the server cannot apply, and keeps nothing of it", async () => {
+  const id = uuidv7();
+  const watcher = await open(id, { role: "viewer" });
+  const d = newDoc(1);
+  const [u1, u2] = [edit(d, "one"), edit(d, " two")];
+  const post = async (body: Uint8Array) =>
+    boardDo(id).fetch(url(id, "updates"), { method: "POST", headers: await bearer(id), body });
+  const early = await post(u2); // depends on u1, which the server never saw
+  expect([early.status, await early.json()]).toEqual([
+    409,
+    { code: "CONFLICT", message: expect.any(String) },
+  ]);
+  await watcher.none("update");
+  expect(await alarmIn(boardDo(id))).toBeNull();
+  expect((await boardRoomStub(env.BOARD_ROOM, id).stats()).pendingBytes).toBe(0);
+  for (const u of [u1, u2]) {
+    expect((await post(u)).status).toBe(202);
+    expect((await watcher.next("update")).bytes).toEqual(u); // u2 is still news to the server
+  }
+  expect((await boardRoomStub(env.BOARD_ROOM, id).stats()).pendingBytes).toBe(
+    u1.length + u2.length,
+  );
+});
+
 it("POST updates reads no body from a viewer and at most one frame from a stream without Content-Length", async () => {
   const id = uuidv7();
   const watcher = await open(id, { role: "viewer" });

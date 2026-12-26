@@ -5,7 +5,7 @@ import { EventsMessageSchema } from "@quincejam/protocol/queue";
 import { boardRoomStub } from "@quincejam/protocol/rpc";
 import { uuidv7 } from "uuidv7";
 import { expect, it, vi } from "vitest";
-import { edit, newDoc, textOf } from "./helpers/loro";
+import { edit, newDoc, since, textOf } from "./helpers/loro";
 import { alarmIn, boardDo, open, sqlAll, ticket, upgrade } from "./helpers/room";
 import { captureEvents } from "./helpers/spies";
 
@@ -181,6 +181,38 @@ it("loses only the unflushed tail on eviction and accepts the client's resend", 
   const c = await open(id, { role: "viewer" });
   c.send(frame.sync(new Uint8Array(0)));
   expect(textOf([(await c.next("syncReply")).bytes])).toBe("one two");
+});
+
+it("answers an update that depends on the lost tail with a new HELLO, without a SYNC from the client", async () => {
+  const id = uuidv7();
+  const [a, b] = [await open(id), await open(id, { role: "viewer" })];
+  await a.next("hello");
+  const d = newDoc(1);
+  const u1 = edit(d, "one");
+  a.send(frame.update(u1));
+  await b.next("update");
+  await runDurableObjectAlarm(boardDo(id));
+  const flushed = d.oplogVersion().encode();
+  a.send(frame.update(edit(d, " two"))); // accepted, relayed, not yet flushed
+  await b.next("update");
+  await evictDurableObject(boardDo(id));
+  a.send(frame.update(edit(d, " three"))); // the client cannot know that " two" is gone
+  const hello = await a.next("hello");
+  expect([hello.seq, [...hello.vv]]).toEqual([1, [...flushed]]);
+  await a.none("error");
+  await b.none("update");
+  await runDurableObjectAlarm(boardDo(id));
+  expect(textOf((await rows(id)).map((r) => r.bytes))).toBe("one"); // nothing half-applied is saved
+
+  // What a client does after any HELLO: SYNC, then one UPDATE with all that the server lacks.
+  a.send(frame.sync(d.oplogVersion().encode()));
+  await a.next("syncReply");
+  a.send(frame.update(since(d, hello.vv)));
+  expect(textOf([u1, (await b.next("update")).bytes])).toBe("one two three");
+  await vi.waitFor(async () => expect(await alarmIn(boardDo(id))).not.toBeNull());
+  await runDurableObjectAlarm(boardDo(id));
+  expect((await rows(id)).map((r) => r.seq)).toEqual([1, 2]);
+  expect(textOf((await rows(id)).map((r) => r.bytes))).toBe("one two three");
 });
 
 it("restores the newest snapshot from blobs when SQLite is empty, and keeps seq monotonic", async () => {

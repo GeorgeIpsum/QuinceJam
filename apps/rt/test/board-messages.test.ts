@@ -1,5 +1,7 @@
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { frame } from "@quincejam/protocol/frames";
+import { boardRoomStub } from "@quincejam/protocol/rpc";
 import { uuidv7 } from "uuidv7";
 import { expect, it } from "vitest";
 import type { BoardRoom } from "../src/board/room";
@@ -63,6 +65,47 @@ it("rejects an update over lim.bytes with ENTITLEMENT_EXCEEDED for board.max_byt
   const c = await open(id, { lim: { editors: null, bytes: u1.length + u2.length } });
   c.send(frame.update(u2)); // exactly at the limit
   await b.next("update");
+});
+
+it("answers an edit after a refused UPDATE with a new HELLO and keeps nothing of it", async () => {
+  const id = uuidv7();
+  const d = newDoc(1);
+  const u1 = edit(d, "x".repeat(200));
+  const afterU1 = d.oplogVersion().encode();
+  const [u2, u3] = [edit(d, "y".repeat(200)), edit(d, "z")];
+  const cid = uuidv7();
+  const a = await open(id, { cid, lim: { editors: null, bytes: u1.length + u2.length - 1 } });
+  const b = await open(id, { role: "viewer" });
+  await a.next("hello");
+  a.send(frame.update(u1)); // fits
+  await b.next("update");
+  a.send(frame.update(u2)); // refused: one byte too many
+  expect((await a.next("error")).error.code).toBe("ENTITLEMENT_EXCEEDED");
+  a.send(frame.update(u3)); // fits, but depends on the refused update
+  const again = await a.next("hello");
+  expect(again).toMatchObject({
+    v: 1,
+    seq: 0,
+    codec: "loro-v1",
+    cid,
+    role: "editor",
+    mode: "hosted",
+  });
+  expect([...again.vv]).toEqual([...afterU1]); // what the server has: u1 and nothing else
+  expect(again.peers.map((peer) => peer.role)).toEqual(["viewer"]);
+  await a.none("error");
+  await b.none("update");
+  expect((await boardRoomStub(env.BOARD_ROOM, id).stats()).pendingBytes).toBe(u1.length);
+
+  // Nothing of u3 stayed behind: once u2 does arrive, u3 is still news and reaches the others.
+  const c = await open(id);
+  c.send(frame.update(u2));
+  expect((await b.next("update")).bytes).toEqual(u2);
+  c.send(frame.update(u3));
+  expect((await b.next("update")).bytes).toEqual(u3);
+  await runDurableObjectAlarm(boardDo(id));
+  const saved = await sqlAll<{ bytes: Uint8Array }>(boardDo(id), "SELECT bytes FROM updates");
+  expect(textOf(saved.map((row) => row.bytes))).toBe(`${"x".repeat(200)}${"y".repeat(200)}z`);
 });
 
 it("answers BAD_UPDATE for bytes the engine cannot import", async () => {

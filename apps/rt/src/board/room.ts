@@ -5,7 +5,12 @@ import { blobKeys, parseBoardSnapshotKey } from "@quincejam/db/keys";
 import { migrateBoardRoom } from "@quincejam/do-schema";
 import { EntitlementExceededError, ticketLimits } from "@quincejam/entitlements";
 import { createLogger, metric } from "@quincejam/log";
-import { DOC_CODEC, MAX_FRAME_BYTES, type TicketRole } from "@quincejam/protocol/constants";
+import {
+  DOC_CODEC,
+  MAX_FRAME_BYTES,
+  type RoomMode,
+  type TicketRole,
+} from "@quincejam/protocol/constants";
 import { isQjError, QjError, WS_CLOSE } from "@quincejam/protocol/errors";
 import { FRAME, frame, frameType } from "@quincejam/protocol/frames";
 import { type EventsMessage, makeMessage } from "@quincejam/protocol/queue";
@@ -39,6 +44,18 @@ import { shouldSnapshot } from "./policy";
 import { BoardStore } from "./store";
 
 const EDITOR_TAG = "cap:edit";
+/** The only mode a board room accepts. */
+const ROOM_MODE: RoomMode = "hosted";
+
+/**
+ * An update that builds on changes the server does not have: an earlier update of the client was
+ * refused, or the server lost its unsaved tail. 409 over REST; on a socket a new HELLO, not an error.
+ */
+class OutOfSyncError extends QjError {
+  constructor() {
+    super("CONFLICT", "update depends on changes the server does not have");
+  }
+}
 
 type AuditMessage = Extract<EventsMessage, { type: "audit.record" }>;
 type SnapshottedMessage = Extract<EventsMessage, { type: "board.snapshotted" }>;
@@ -158,7 +175,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
       await this.armAlarm(FLUSH_DELAY_MS);
     } else if (liveSockets(this.ctx).length === 0) {
       this.engine = null;
-      this.clearPending(); // updates that wait for a missing dependency went with the engine
+      this.clearPending(); // nothing is unsaved here; the last writer's request id goes too
       // Several sockets closing at once can arm one more alarm during this run, with nothing to do.
       if (!this.store.snapshotUploadPending()) await this.ctx.storage.deleteAlarm();
     }
@@ -218,7 +235,8 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
 
   /**
    * Imports an update, relays it to every live socket but `except` and arms the flush alarm. Throws
-   * READ_ONLY, ENTITLEMENT_EXCEEDED for board.max_bytes, or BAD_UPDATE.
+   * READ_ONLY, ENTITLEMENT_EXCEEDED for board.max_bytes, BAD_UPDATE, or CONFLICT for an update that
+   * depends on changes the server does not have. A refused update leaves no trace.
    */
   async acceptUpdate(
     bytes: Uint8Array,
@@ -238,17 +256,23 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     const { accepted, broadcast } = engine.ingest(bytes, from.uid);
     if (!accepted) throw new QjError("BAD_UPDATE");
     if (broadcast) {
+      if (sameBytes(before, engine.versionVector())) {
+        // New to the engine, yet nothing was applied: the engine holds it back until the changes
+        // it builds on arrive. No flush would save it, and it would then be applied unseen, which
+        // turns the sender's resend into a duplicate that reaches no one. A copy of the document
+        // made from its snapshot does not carry it.
+        this.engine = LoroEngineFactory.loadFrom(engine.snapshot(), []);
+        throw new OutOfSyncError();
+      }
       this.pending.bytes += bytes.length;
+      this.pending.dirty = true;
+      this.pending.authors.add(from.uid);
+      this.pending.rid = from.rid;
       sendAll(liveSockets(this.ctx), frame.update(bytes), except);
       metric(this.env, "update_bytes", bytes.length, {
         wid: workspaceId ?? undefined,
         bid: boardId ?? undefined,
       });
-    }
-    if (!sameBytes(before, engine.versionVector())) {
-      this.pending.dirty = true;
-      this.pending.authors.add(from.uid);
-      this.pending.rid = from.rid;
     }
 
     if (this.pending.dirty) await this.armAlarm(FLUSH_DELAY_MS);
@@ -339,7 +363,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     request: Request,
     boardId: string,
   ): Promise<{ claims: TicketClaims; engine: SyncEngine }> {
-    const claims = await authenticate(request, this.env, { id: boardId, modes: ["hosted"] });
+    const claims = await authenticate(request, this.env, { id: boardId, modes: [ROOM_MODE] });
     const engine = await this.ensureLoaded(claims);
     // Refuses a ticket of another workspace, also when that ticket waited for someone else's load.
     this.store.setIdentity(claims.bid, claims.wid);
@@ -368,7 +392,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     const { claims, engine } = await this.authorize(request, boardId);
 
     // No await from here on: two upgrades must not pass the same editor count.
-    const { sub: uid, cid, role, anon, mode, lim } = claims;
+    const { sub: uid, cid, role, anon, lim } = claims;
     const replaced = replaceable(this.ctx, cid, uid);
     if (canEdit(role)) this.assertEditorSlot(lim.editors, replaced);
     for (const old of replaced) shut(old, 1000, "replaced");
@@ -388,21 +412,24 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     };
     server.serializeAttachment(attachment);
 
-    const others = liveSockets(this.ctx, undefined, server);
-    server.send(
-      frame.hello({
-        seq: this.store.lastSeq(),
-        vv: engine.versionVector(),
-        codec: DOC_CODEC,
-        peers: others.map((ws) => peerOf(attachmentOf(ws))),
-        cid,
-        role,
-        mode,
-      }),
-    );
-    sendAll(others, frame.join(peerOf(attachment)));
+    server.send(this.hello(server, engine));
+    sendAll(liveSockets(this.ctx, undefined, server), frame.join(peerOf(attachment)));
     metric(this.env, "ws_connect", 1, { wid: claims.wid, bid: claims.bid });
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /** The HELLO of a socket: its first frame, and again whenever its client has to sync anew. */
+  private hello(ws: WebSocket, engine: SyncEngine): Uint8Array {
+    const { cid, role } = attachmentOf(ws);
+    return frame.hello({
+      seq: this.store.lastSeq(),
+      vv: engine.versionVector(),
+      codec: DOC_CODEC,
+      peers: liveSockets(this.ctx, undefined, ws).map((other) => peerOf(attachmentOf(other))),
+      cid,
+      role,
+      mode: ROOM_MODE,
+    });
   }
 
   private async handleFrame(ws: WebSocket, message: ArrayBuffer): Promise<void> {
@@ -414,7 +441,13 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
         sendAll(liveSockets(this.ctx), new Uint8Array(message), ws);
         return;
       case FRAME.UPDATE:
-        await this.acceptUpdate(payload, attachmentOf(ws), ws);
+        try {
+          await this.acceptUpdate(payload, attachmentOf(ws), ws);
+        } catch (err) {
+          if (!(err instanceof OutOfSyncError)) throw err;
+          // A client syncs in answer to HELLO only, so that is how it is told to start over.
+          sendAll([ws], this.hello(ws, await this.ensureLoaded()));
+        }
         return;
       case FRAME.SYNC: {
         const missing = engine.since(payload);
