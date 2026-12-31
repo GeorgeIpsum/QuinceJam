@@ -1,18 +1,15 @@
-import { webhookDeliveries, webhooks } from "@quincejam/db";
-import { makeWebhook } from "@quincejam/db/testing";
 import { makeMessage, type WebhooksMessage } from "@quincejam/protocol/queue";
 import {
   verifyWebhookSignature,
   WEBHOOK_DISABLE_AFTER_FAILURES,
   WEBHOOK_MAX_ATTEMPTS,
 } from "@quincejam/protocol/webhooks";
-import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { consumeWebhooks } from "../../src/queues/webhooks";
 import { webhookRetryDelaySeconds } from "../../src/webhooks/backoff";
 import { deliverWebhook, WEBHOOK_TIMEOUT_MS } from "../../src/webhooks/deliver";
-import { fakeMessage, type Harness, harness, NOW, seedWorkspace } from "../helpers";
+import { delivery, fakeMessage, type Harness, harness, hook, only, seedDelivery } from "../helpers";
 
 let h: Harness;
 beforeEach(async () => {
@@ -20,48 +17,9 @@ beforeEach(async () => {
 });
 afterEach(() => h.close());
 
-const only = <T>(rows: T[]): T => {
-  const row = rows[0];
-  if (rows.length !== 1 || row === undefined) throw new Error(`expected 1 row, got ${rows.length}`);
-  return row;
-};
-
 const answers = (status: number) =>
   vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status }));
 
-async function seedDelivery(
-  hook: Partial<typeof webhooks.$inferInsert> = {},
-  delivery: Partial<typeof webhookDeliveries.$inferInsert> = {},
-) {
-  const { workspaceId } = await seedWorkspace(h.db);
-  const { row, secret } = await makeWebhook(h.db, {
-    workspaceId,
-    events: ["board.created"],
-    url: "https://hooks.example.test/in",
-    ...hook,
-  });
-  const id = uuidv7();
-  const payload = {
-    id,
-    type: "board.created",
-    created_at: NOW.toISOString(),
-    workspace_id: workspaceId,
-    data: {},
-  };
-  await h.db.insert(webhookDeliveries).values({
-    id,
-    webhookId: row.id,
-    eventType: "board.created",
-    payload,
-    status: "pending",
-    attempts: 0,
-    ...delivery,
-  });
-  return { id, hookId: row.id, workspaceId, secret };
-}
-const delivery = (id: string) =>
-  h.db.select().from(webhookDeliveries).where(eq(webhookDeliveries.id, id)).then(only);
-const hook = (id: string) => h.db.select().from(webhooks).where(eq(webhooks.id, id)).then(only);
 const deliveryLines = () => h.lines.filter((line) => line.msg === "webhook.delivery");
 
 it("backs off 30, 60, 1920 seconds and caps at 3600", () => {

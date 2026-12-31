@@ -1,11 +1,17 @@
 import { env } from "cloudflare:workers";
 import { getBlobs } from "@quincejam/adapters";
-import type { Db } from "@quincejam/db";
+import { type Db, webhookDeliveries, webhooks } from "@quincejam/db";
 import { blobKeys } from "@quincejam/db/keys";
-import { makeBoard, makeUser, makeWorkspace, truncateAll } from "@quincejam/db/testing";
+import {
+  makeBoard,
+  makeUser,
+  makeWebhook,
+  makeWorkspace,
+  truncateAll,
+} from "@quincejam/db/testing";
 import { createLogger } from "@quincejam/log";
 import { makeMessage, type WebhooksMessage } from "@quincejam/protocol/queue";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { type Mock, vi } from "vitest";
 import { createDeps, type DepsOverrides, type JobsDeps, type WebhooksProducer } from "../src/deps";
@@ -140,3 +146,54 @@ export const snap = (boardId: string, workspaceId: string, seq: number, sizeByte
     frontiers: [{ peer: "1", counter: seq }],
     editedAt: 1798192800000,
   });
+
+/** The harness `harness()` returned last: the seeding helpers below write through it. */
+function current(): Harness {
+  if (!last) throw new Error("call harness() first");
+  return last;
+}
+
+export const only = <T>(rows: T[]): T => {
+  const row = rows[0];
+  if (rows.length !== 1 || row === undefined) throw new Error(`expected 1 row, got ${rows.length}`);
+  return row;
+};
+
+/** A workspace, a webhook on `board.created` and one `pending` delivery for it, unattempted. */
+export async function seedDelivery(
+  hook: Partial<typeof webhooks.$inferInsert> = {},
+  delivery: Partial<typeof webhookDeliveries.$inferInsert> = {},
+) {
+  const { db } = current();
+  const { workspaceId } = await seedWorkspace(db);
+  const { row, secret } = await makeWebhook(db, {
+    workspaceId,
+    events: ["board.created"],
+    url: "https://hooks.example.test/in",
+    ...hook,
+  });
+  const id = uuidv7();
+  const payload = {
+    id,
+    type: "board.created",
+    created_at: NOW.toISOString(),
+    workspace_id: workspaceId,
+    data: {},
+  };
+  await db.insert(webhookDeliveries).values({
+    id,
+    webhookId: row.id,
+    eventType: "board.created",
+    payload,
+    status: "pending",
+    attempts: 0,
+    ...delivery,
+  });
+  return { id, hookId: row.id, workspaceId, secret };
+}
+
+export const delivery = (id: string) =>
+  current().db.select().from(webhookDeliveries).where(eq(webhookDeliveries.id, id)).then(only);
+
+export const hook = (id: string) =>
+  current().db.select().from(webhooks).where(eq(webhooks.id, id)).then(only);
