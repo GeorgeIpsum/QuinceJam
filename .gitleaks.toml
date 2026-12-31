@@ -1,0 +1,12 @@
+title = "QuinceJam"
+
+[extend]
+useDefault = true
+
+# Each allowlist names the confirmed false positive it covers. A new entry needs
+# the same: what the value is and why it is not a secret.
+
+[[allowlists]]
+description = "TEST_TICKET_SECRET and its previous-key twin: fixed values the test suites sign board tickets with (packages/auth/src/testing.ts, the vitest configs of apps/api and apps/rt, and the plans that quote them). Matched by exact value, so any other value in those files is still reported."
+regexTarget = "secret"
+regexes = ['''^(test|prev)-ticket-secret-0123456789abcdef0123456789abcd$''']

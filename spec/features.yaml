@@ -1,0 +1,30 @@
+version: 1
+plans:
+  free:     { name: Free,        rank: 0,   is_default: true,  is_public: true }
+  pro:      { name: Pro,         rank: 10,  is_default: false, is_public: true }
+  team:     { name: Team,        rank: 20,  is_default: false, is_public: true }
+  selfhost: { name: Self-hosted, rank: 100, is_default: false, is_public: false }
+usage_keys: [board.session]
+features:
+  boards.max_per_workspace:     { kind: limit, period: lifetime, defaults: { free: 3,         pro: 100,         team: null,         selfhost: null } }
+  board.max_bytes:              { kind: limit, period: none,     defaults: { free: 10485760,  pro: 104857600,   team: 524288000,    selfhost: null } }
+  board.max_concurrent_editors: { kind: limit, period: none,     defaults: { free: 5,         pro: 25,          team: 100,          selfhost: null } }
+  workspace.max_members:        { kind: limit, period: lifetime, defaults: { free: 5,         pro: 25,          team: 250,          selfhost: null } }
+  history.retention_days:       { kind: limit, period: none,     defaults: { free: 7,         pro: 90,          team: 365,          selfhost: null } }
+  storage.max_bytes:            { kind: limit, period: lifetime, defaults: { free: 104857600, pro: 10737418240, team: 107374182400, selfhost: null } }
+  api.rpm_tier:                 { kind: enum,  period: none,     defaults: { free: free,      pro: pro,         team: pro,          selfhost: pro } }
+  api.requests_per_day:         { kind: limit, period: day,      defaults: { free: 10000,     pro: 250000,      team: 1000000,      selfhost: null } }
+  ai.units_per_day:             { kind: limit, period: day,      defaults: { free: 50,        pro: 1000,        team: 5000,         selfhost: null } }
+  webhooks.max:                 { kind: limit, period: lifetime, defaults: { free: 2,         pro: 20,          team: 100,          selfhost: null } }
+  sharelinks.enabled:           { kind: flag,  period: none,     defaults: { free: true,      pro: true,        team: true,         selfhost: true } }
+  sharelinks.password:          { kind: flag,  period: none,     defaults: { free: false,     pro: true,        team: true,         selfhost: true } }
+  guests.allowed:               { kind: flag,  period: none,     defaults: { free: true,      pro: true,        team: true,         selfhost: true } }
+  rooms.peer_enabled:           { kind: flag,  period: none,     defaults: { free: true,      pro: true,        team: true,         selfhost: true } }
+  export.formats:
+    kind: enum
+    period: none
+    defaults:
+      free: [png, pdf, csv]
+      pro: [png, pdf, csv, svg, md, json]
+      team: [png, pdf, csv, svg, md, json]
+      selfhost: [png, pdf, csv, svg, md, json]

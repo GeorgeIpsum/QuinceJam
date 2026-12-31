@@ -1,0 +1,29 @@
+{
+  "name": "@quincejam/doc-engine-wasm",
+  "private": true,
+  "type": "module",
+  "files": [
+    "pkg"
+  ],
+  "exports": {
+    ".": {
+      "types": "./pkg/qj_doc.d.ts",
+      "default": "./pkg/qj_doc.js"
+    },
+    "./pkg/qj_doc_bg.wasm": "./pkg/qj_doc_bg.wasm"
+  },
+  "scripts": {
+    "build": "wasm-pack build ../../crates/qj-doc --target web --release --out-dir ../../packages/doc-engine-wasm/pkg --out-name qj_doc --no-pack --no-gitignore -- --features wasm --locked",
+    "build:dev": "wasm-pack build ../../crates/qj-doc --target web --dev --out-dir ../../packages/doc-engine-wasm/pkg --out-name qj_doc --no-pack --no-gitignore -- --features wasm --locked",
+    "dev": "node scripts/watch.mjs",
+    "lint": "biome check .",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@quincejam/config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "name": "quincejam",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=22.18.0 <23"
+  },
+  "scripts": {
+    "dev": "turbo run dev --filter=@quincejam/web --filter=@quincejam/doc-engine-wasm",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "check": "turbo run check",
+    "test": "turbo run test",
+    "test:e2e": "pnpm --filter @quincejam/web test:e2e",
+    "format": "biome format --write . && cargo fmt --all && gofmt -w go",
+    "gen": "turbo run gen",
+    "gen:check": "turbo run gen --force && bash tools/gen/check-drift.sh",
+    "db:up": "docker compose -f dev/compose.yml up -d --wait postgres",
+    "db:down": "docker compose -f dev/compose.yml down",
+    "db:generate": "pnpm --filter @quincejam/db db:generate",
+    "db:migrate": "pnpm --filter @quincejam/db db:migrate",
+    "db:seed": "pnpm --filter @quincejam/db db:seed",
+    "db:studio": "pnpm --filter @quincejam/db db:studio",
+    "selfhost:dev": "pnpm --filter @quincejam/selfhost dev",
+    "selfhost:up": "docker compose -f apps/selfhost/compose.yaml up --build -d",
+    "selfhost:down": "docker compose -f apps/selfhost/compose.yaml down",
+    "size": "tsx tools/scripts/size-report.ts"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "catalog:",
+    "@quincejam/config": "workspace:*",
+    "@types/node": "catalog:",
+    "lefthook": "catalog:",
+    "tsx": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:"
+  },
+  "pnpm": {
+    "overrides": {
+      "workerd": "1.20260730.1",
+      "miniflare": "4.20260730.0",
+      "miniflare>sharp": "0.35.6",
+      "miniflare>undici": "7.30.5",
+      "miniflare>ws": "8.23.4"
+    }
+  }
+}

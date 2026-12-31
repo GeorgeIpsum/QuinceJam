@@ -1,0 +1,36 @@
+{
+  "name": "@quincejam/db",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./schema": "./src/schema.ts",
+    "./keys": "./src/keys.ts",
+    "./testing": "./src/testing.ts",
+    "./testing/global-setup": "./src/testing/global-setup.ts"
+  },
+  "scripts": {
+    "lint": "biome check .",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:seed": "tsx src/scripts/seed.ts",
+    "db:studio": "drizzle-kit studio"
+  },
+  "dependencies": {
+    "@quincejam/entitlements": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "postgres": "catalog:",
+    "uuidv7": "catalog:"
+  },
+  "devDependencies": {
+    "@quincejam/config": "workspace:*",
+    "@types/node": "catalog:",
+    "drizzle-kit": "catalog:",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

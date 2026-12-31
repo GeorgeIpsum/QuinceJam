@@ -1,0 +1,134 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "futureFlags": {
+    "experimentalCargoWorkspaces": true,
+    "experimentalGoWorkspaces": true,
+    "experimentalTaskCommand": true
+  },
+  "tasks": {
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
+    "dev": { "cache": false, "persistent": true },
+    "lint": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/biome.json",
+        "$TURBO_ROOT$/packages/config/biome.json"
+      ]
+    },
+    "check": { "dependsOn": ["^build"] },
+    "test": { "dependsOn": ["^build"] },
+    "test:e2e": { "cache": false },
+    "gen": {
+      "dependsOn": ["^gen"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/spec/openapi.json",
+        "$TURBO_ROOT$/spec/features.yaml",
+        "$TURBO_ROOT$/tools/gen/**"
+      ]
+    },
+    "@quincejam/api#gen": {
+      "dependsOn": ["^gen"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/spec/features.yaml", "$TURBO_ROOT$/tools/gen/**"]
+    },
+    "@quincejam/gen#gen": {
+      "dependsOn": ["@quincejam/api#gen", "@quincejam/protocol#gen"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/spec/openapi.json",
+        "$TURBO_ROOT$/packages/protocol/json-schema/**"
+      ]
+    },
+    "qj-doc#build": { "cache": true },
+    "qj-sdk#build": { "cache": true },
+    "qj-cargo#lint": {
+      "command": [
+        "cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ]
+    },
+    "@quincejam/doc-engine-wasm#build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/qj-doc/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml"
+      ],
+      "outputs": ["pkg/**"]
+    },
+    "@quincejam/doc-engine-wasm#test": {
+      "dependsOn": ["build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/crates/qj-doc/**", "$TURBO_ROOT$/Cargo.lock"]
+    },
+    "@quincejam/doc-engine-wasm#dev": {
+      "cache": false,
+      "persistent": true,
+      "dependsOn": ["build"]
+    },
+    "@quincejam/web#dev": {
+      "cache": false,
+      "persistent": true,
+      "with": ["@quincejam/web#dev:workers"]
+    },
+    "@quincejam/web#dev:workers": {
+      "cache": false,
+      "persistent": true,
+      "dependsOn": ["@quincejam/web#build"]
+    },
+    "@quincejam/protocol#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/spec/ws-protocol.md"]
+    },
+    "@quincejam/config#test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/pnpm-workspace.yaml",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
+        "$TURBO_ROOT$/turbo.json",
+        "$TURBO_ROOT$/biome.json",
+        "$TURBO_ROOT$/lefthook.yml",
+        "$TURBO_ROOT$/.node-version",
+        "$TURBO_ROOT$/.gitignore",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml",
+        "$TURBO_ROOT$/go.work",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/workflows/actions.lock",
+        "$TURBO_ROOT$/.github/zizmor.yml",
+        "$TURBO_ROOT$/.github/dependabot.yml",
+        "$TURBO_ROOT$/.github/CODEOWNERS",
+        "$TURBO_ROOT$/.github/PULL_REQUEST_TEMPLATE.md",
+        "$TURBO_ROOT$/.github/ISSUE_TEMPLATE/config.yml",
+        "$TURBO_ROOT$/.gitleaks.toml",
+        "$TURBO_ROOT$/.gitleaksignore",
+        "$TURBO_ROOT$/deny.toml",
+        "$TURBO_ROOT$/SECURITY.md",
+        "$TURBO_ROOT$/dev/**",
+        "$TURBO_ROOT$/apps/*/Dockerfile",
+        "$TURBO_ROOT$/apps/*/compose*.yaml",
+        "$TURBO_ROOT$/.devcontainer/devcontainer.json",
+        "$TURBO_ROOT$/.devcontainer/devcontainer-lock.json",
+        "$TURBO_ROOT$/.devcontainer/post-create.sh",
+        "$TURBO_ROOT$/CONTRIBUTING.md",
+        "$TURBO_ROOT$/docs/repository-settings.md",
+        "$TURBO_ROOT$/apps/*/wrangler.jsonc",
+        "$TURBO_ROOT$/apps/*/.dev.vars.example",
+        "$TURBO_ROOT$/apps/*/package.json",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/sdks/ts/package.json",
+        "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/crates/*/Cargo.toml",
+        "$TURBO_ROOT$/go/*/go.mod"
+      ]
+    }
+  }
+}

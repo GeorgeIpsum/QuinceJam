@@ -1,0 +1,2 @@
+TICKET_SECRET=dev-ticket-secret-0123456789abcdef0123456789abcd
+INTERNAL_TOKEN=dev-internal-token

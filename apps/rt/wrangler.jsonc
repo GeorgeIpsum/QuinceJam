@@ -1,0 +1,91 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "qj-rt",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "exports": {
+    "BoardRoom": { "type": "durable-object", "storage": "sqlite" },
+    "WorkspaceMeter": { "type": "durable-object", "storage": "sqlite" },
+    "Signaling": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // Top level is local development. Every deploy names an environment.
+  "version_metadata": { "binding": "VERSION" },
+  "vars": {
+    "QJ_RUNTIME": "cloudflare",
+    "QJ_ENV": "development",
+    "PUBLIC_WEB_URL": "http://localhost:5173",
+    "PUBLIC_API_URL": "http://localhost:5173/api",
+    "PUBLIC_RT_URL": "http://localhost:5173/rt"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-dev-only",
+      "localConnectionString": "postgres://qj:qj@127.0.0.1:54329/quincejam"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOARD_ROOM", "class_name": "BoardRoom" },
+      { "name": "WORKSPACE_METER", "class_name": "WorkspaceMeter" },
+      { "name": "SIGNALING", "class_name": "Signaling" }
+    ]
+  },
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs" }],
+  "queues": { "producers": [{ "binding": "EVENTS", "queue": "qj-events" }] },
+  "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "qj_metrics" }],
+  "env": {
+    "staging": {
+      "name": "qj-rt-staging",
+      "routes": [{ "pattern": "rt.staging.quincejam.com", "custom_domain": true }],
+      "observability": { "enabled": true, "head_sampling_rate": 1 },
+      "version_metadata": { "binding": "VERSION" },
+      "vars": {
+        "QJ_RUNTIME": "cloudflare",
+        "QJ_ENV": "staging",
+        "PUBLIC_WEB_URL": "https://staging.quincejam.com",
+        "PUBLIC_API_URL": "https://api.staging.quincejam.com",
+        "PUBLIC_RT_URL": "https://rt.staging.quincejam.com"
+      },
+      // Hyperdrive ids are placeholders named after the config; Plan 08 writes the real ids.
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "qj-pg-staging-nocache" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "BOARD_ROOM", "class_name": "BoardRoom" },
+          { "name": "WORKSPACE_METER", "class_name": "WorkspaceMeter" },
+          { "name": "SIGNALING", "class_name": "Signaling" }
+        ]
+      },
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs-staging" }],
+      "queues": { "producers": [{ "binding": "EVENTS", "queue": "qj-events-staging" }] },
+      "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "qj_metrics_staging" }]
+    },
+    "production": {
+      "name": "qj-rt",
+      "routes": [{ "pattern": "rt.quincejam.com", "custom_domain": true }],
+      "observability": { "enabled": true, "head_sampling_rate": 0.1 },
+      "version_metadata": { "binding": "VERSION" },
+      "vars": {
+        "QJ_RUNTIME": "cloudflare",
+        "QJ_ENV": "production",
+        "PUBLIC_WEB_URL": "https://quincejam.com",
+        "PUBLIC_API_URL": "https://api.quincejam.com",
+        "PUBLIC_RT_URL": "https://rt.quincejam.com"
+      },
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "qj-pg-production-nocache" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "BOARD_ROOM", "class_name": "BoardRoom" },
+          { "name": "WORKSPACE_METER", "class_name": "WorkspaceMeter" },
+          { "name": "SIGNALING", "class_name": "Signaling" }
+        ]
+      },
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs" }],
+      "queues": { "producers": [{ "binding": "EVENTS", "queue": "qj-events" }] },
+      "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "qj_metrics" }]
+    }
+  }
+}

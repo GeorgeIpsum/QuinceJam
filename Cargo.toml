@@ -1,0 +1,25 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.metadata]
+name = "qj-cargo"
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+loro = "=1.17.1"
+wasm-bindgen = "0.2.131"
+serde = "1"
+serde_json = "1"
+clap = "4.6"
+reqwest = "0.13"
+tokio = "1"
+tokio-tungstenite = "0.30"
+progenitor = "0.17.1"
+progenitor-client = "0.17.1"
+rmp-serde = "1.3"
+typify = "0.11"

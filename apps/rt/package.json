@@ -1,0 +1,33 @@
+{
+  "name": "@quincejam/rt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "lint": "biome check .",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@quincejam/adapters": "workspace:*",
+    "@quincejam/auth": "workspace:*",
+    "@quincejam/db": "workspace:*",
+    "@quincejam/do-schema": "workspace:*",
+    "@quincejam/entitlements": "workspace:*",
+    "@quincejam/log": "workspace:*",
+    "@quincejam/protocol": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "hono": "catalog:",
+    "loro-crdt": "catalog:",
+    "uuidv7": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@quincejam/config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

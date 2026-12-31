@@ -1,0 +1,17 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "extends": ["@quincejam/config/biome.json"],
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": [
+      "**",
+      "!**/pkg",
+      "!**/*.gen.ts",
+      "!**/generated",
+      "!spec/openapi.json",
+      "!packages/protocol/json-schema",
+      "!sdks/python",
+      "!docs"
+    ]
+  }
+}

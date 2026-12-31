@@ -1,0 +1,240 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  # One group per pull request, where a new push cancels the run before it. On main
+  # the group is the commit, so every push runs to completion: in a group shared by
+  # all pushes, a waiting run is cancelled as soon as a newer one queues.
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Job names are status check names. Nothing in this file makes them required: the
+# `main-pull-requests` ruleset of docs/repository-settings.md does, and it lists
+# them by name. Keep them short and stable.
+# Every action is a full release tag, locked to its commit in actions.lock (run
+# `gh actions-lock` after changing a `uses:` line). Every archive a step downloads
+# with curl is a pinned version, checked against a SHA-256 before anything in it
+# runs. The Go and Rust toolchains come from setup-go and rustup, and govulncheck
+# from the Go module proxy, which `go install` checks against the checksum database.
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.work
+          # setup-go keys its cache on a go.mod at the repository root, and the
+          # modules live under go/. Set `cache-dependency-path: go/*/go.mod`
+          # in place of this line when a module has dependencies to cache.
+          cache: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+      # The three tools that build packages/doc-engine-wasm. wasm-pack downloads
+      # wasm-bindgen and wasm-opt itself, with no checksum, when PATH has no usable
+      # one, so all three are put on PATH before the build.
+      - name: wasm-pack
+        env:
+          WASM_PACK_VERSION: 0.15.2
+          WASM_PACK_SHA256: 2de6f571dc0dcaa5e141930310b2ac63be16d93712f74897c110399a16203adf
+        run: |
+          set -euo pipefail
+          name="wasm-pack-v${WASM_PACK_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/wasm-bindgen/wasm-pack/releases/download/v${WASM_PACK_VERSION}/$name.tar.gz"
+          echo "${WASM_PACK_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/wasm-tools"
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/wasm-tools" --strip-components=1 "$name/wasm-pack"
+          echo "$RUNNER_TEMP/wasm-tools" >> "$GITHUB_PATH"
+      - name: wasm-bindgen
+        env:
+          WASM_BINDGEN_VERSION: 0.2.131
+          WASM_BINDGEN_SHA256: 98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862
+        run: |
+          set -euo pipefail
+          # wasm-pack takes a wasm-bindgen from PATH only at the version of the
+          # wasm-bindgen crate in Cargo.lock, so the two move together.
+          locked="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)"
+          if [ "$locked" != "$WASM_BINDGEN_VERSION" ]; then
+            echo "::error::Cargo.lock holds wasm-bindgen ${locked:-(none)}: set WASM_BINDGEN_VERSION and WASM_BINDGEN_SHA256 to that release"
+            exit 1
+          fi
+          name="wasm-bindgen-${WASM_BINDGEN_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${WASM_BINDGEN_VERSION}/$name.tar.gz"
+          echo "${WASM_BINDGEN_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/wasm-tools" --strip-components=1 "$name/wasm-bindgen"
+      - name: wasm-opt
+        env:
+          # The binaryen release that wasm-pack 0.15.2 would download.
+          BINARYEN_VERSION: 130
+          BINARYEN_SHA256: 0a18362361ad05465118cd8eeb72edaeec89de6894bc283576ef4e07aa3babcc
+        run: |
+          set -euo pipefail
+          name="binaryen-version_${BINARYEN_VERSION}"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/$name-x86_64-linux.tar.gz"
+          echo "${BINARYEN_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP/wasm-tools" --strip-components=2 "$name/bin/wasm-opt"
+      - run: pnpm install --frozen-lockfile
+      - if: hashFiles('dev/compose.yml') != ''
+        run: pnpm db:up
+      - run: pnpm turbo run lint check test build
+      - name: wasm-pack downloaded no tool
+        run: |
+          set -euo pipefail
+          # What wasm-pack fetches itself lands in its cache as wasm-bindgen-* or wasm-opt-*.
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}/.wasm-pack"
+          fetched="$(find "$cache" -maxdepth 1 \( -name 'wasm-bindgen-*' -o -name 'wasm-opt-*' \) 2>/dev/null || true)"
+          if [ -n "$fetched" ]; then
+            echo "::error::wasm-pack downloaded a tool instead of using the checked one on PATH"
+            echo "$fetched"
+            exit 1
+          fi
+
+  deps:
+    name: deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .node-version
+      # From here on every step runs even when an earlier one failed, so that an open
+      # npm advisory does not hide a Go or Rust problem.
+      - name: No known high or critical advisory in any npm dependency
+        if: ${{ !cancelled() }}
+        run: pnpm audit --audit-level high
+      # `pnpm install --frozen-lockfile` never applies minimumReleaseAge, trustPolicy
+      # or blockExoticSubdeps to a version the lockfile already holds. This resolves
+      # every dependency again under those settings, and also fails on a lockfile
+      # that `pnpm dedupe` would change.
+      - name: The lockfile passes the supply-chain settings of pnpm-workspace.yaml
+        if: ${{ !cancelled() }}
+        run: pnpm dedupe --check
+      - uses: actions/setup-go@v7.1.0
+        if: ${{ !cancelled() }}
+        with:
+          go-version-file: go.work
+          # See the verify job.
+          cache: false
+      - name: Go modules are verified and tidy
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # An assignment, so that a failing `go list` stops the step. In the word
+          # list of `for` it would not, and the loop would check nothing.
+          dirs="$(go list -m -f '{{.Dir}}')"
+          [ -n "$dirs" ] || { echo "::error::go list -m returned no module"; exit 1; }
+          for dir in $dirs; do
+            echo "::group::${dir#"$GITHUB_WORKSPACE"/}"
+            (cd "$dir" && GOWORK=off go mod verify && GOWORK=off go mod tidy -diff)
+            echo "::endgroup::"
+          done
+      - name: govulncheck
+        if: ${{ !cancelled() }}
+        env:
+          GOVULNCHECK_VERSION: v1.11.0
+        run: |
+          set -euo pipefail
+          # Everything runs on the Go of go.work, whose standard library is what the
+          # modules are built with: setup-go sets GOTOOLCHAIN=local, and this keeps it
+          # so. A govulncheck that needs a newer Go then fails to build instead of
+          # scanning with another toolchain. `go install` checks the module against
+          # the Go checksum database.
+          export GOTOOLCHAIN=local
+          GOBIN="$RUNNER_TEMP/bin" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          dirs="$(go list -m -f '{{.Dir}}')"
+          [ -n "$dirs" ] || { echo "::error::go list -m returned no module"; exit 1; }
+          for dir in $dirs; do
+            echo "::group::${dir#"$GITHUB_WORKSPACE"/}"
+            "$RUNNER_TEMP/bin/govulncheck" -C "$dir" ./...
+            echo "::endgroup::"
+          done
+      - if: ${{ !cancelled() }}
+        run: rustup toolchain install
+      - name: No RustSec advisory matches Cargo.lock, and every crate comes from crates.io
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_DENY_VERSION: 0.22.3
+          CARGO_DENY_SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          set -euo pipefail
+          name="cargo-deny-${CARGO_DENY_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSLo "$RUNNER_TEMP/$name.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/${CARGO_DENY_VERSION}/$name.tar.gz"
+          echo "${CARGO_DENY_SHA256}  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 "$name/cargo-deny"
+          "$RUNNER_TEMP/cargo-deny" --locked check advisories sources
+
+  workflows:
+    name: workflows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          file="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$file" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$file"
+          echo "${ACTIONLINT_SHA256}  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+      - name: zizmor
+        uses: zizmorcore/zizmor-action@v0.9.2
+        with:
+          version: 1.33.1
+          persona: pedantic
+          # A finding fails this job and shows as an annotation. In the Advanced
+          # Security mode the action uploads findings to code scanning and does not
+          # fail on them, and it needs `security-events: write`.
+          advanced-security: false
+          annotations: true
+      - name: actions.lock is in sync
+        uses: github/gh-actions-lock@verify/v0.5.1
+        with:
+          args: --verify --fail-on-warning
+
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history, so that a secret removed by a later commit is still found.
+          fetch-depth: 0
+      - name: gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$file" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$file"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$file" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --no-banner --redact .

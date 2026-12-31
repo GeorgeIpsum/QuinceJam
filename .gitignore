@@ -1,0 +1,33 @@
+node_modules/
+.pnpm-store/
+dist/
+.turbo/
+.wrangler/
+target/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+.dev.vars*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+packages/doc-engine-wasm/pkg/*
+!packages/doc-engine-wasm/pkg/*.d.ts
+go/loadgen/loadgen
+go/mailrelay/mailrelay
+
+# keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# local toolchain overrides
+mise.local.toml
+
+# editors and OS
+.DS_Store
+.idea/
+.vscode/

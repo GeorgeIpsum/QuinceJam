@@ -1,0 +1,141 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "qj-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  // An optional peer of hono-openapi that is not installed; the stub says why it needs an alias.
+  "alias": { "zod-to-json-schema": "./src/lib/absent-zod-to-json-schema.ts" },
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  // Top level is local development. Every deploy names an environment.
+  "version_metadata": { "binding": "VERSION" },
+  "vars": {
+    "QJ_RUNTIME": "cloudflare",
+    "QJ_ENV": "development",
+    "PUBLIC_WEB_URL": "http://localhost:5173",
+    "PUBLIC_API_URL": "http://localhost:5173/api",
+    "PUBLIC_RT_URL": "http://localhost:5173/rt",
+    "MESSENGER_DRIVER": "console",
+    "QJ_AI_DRIVER": "none",
+    "QJ_OUTBOX": "1"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-dev-only",
+      "localConnectionString": "postgres://qj:qj@127.0.0.1:54329/quincejam"
+    },
+    {
+      "binding": "HYPERDRIVE_NOCACHE",
+      "id": "local-dev-only",
+      "localConnectionString": "postgres://qj:qj@127.0.0.1:54329/quincejam"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs" }],
+  "queues": {
+    "producers": [
+      { "binding": "EVENTS", "queue": "qj-events" },
+      { "binding": "WEBHOOKS", "queue": "qj-webhooks" }
+    ]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOARD_ROOM", "class_name": "BoardRoom", "script_name": "qj-rt" },
+      { "name": "WORKSPACE_METER", "class_name": "WorkspaceMeter", "script_name": "qj-rt" },
+      { "name": "SIGNALING", "class_name": "Signaling", "script_name": "qj-rt" }
+    ]
+  },
+  "ratelimits": [
+    { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+    { "name": "RL_API_FREE", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
+    { "name": "RL_API_PRO", "namespace_id": "1003", "simple": { "limit": 3000, "period": 60 } }
+  ],
+  "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "qj_metrics" }],
+  "env": {
+    "staging": {
+      "name": "qj-api-staging",
+      "routes": [{ "pattern": "api.staging.quincejam.com", "custom_domain": true }],
+      "observability": { "enabled": true, "head_sampling_rate": 1 },
+      "version_metadata": { "binding": "VERSION" },
+      "vars": {
+        "QJ_RUNTIME": "cloudflare",
+        "QJ_ENV": "staging",
+        "PUBLIC_WEB_URL": "https://staging.quincejam.com",
+        "PUBLIC_API_URL": "https://api.staging.quincejam.com",
+        "PUBLIC_RT_URL": "https://rt.staging.quincejam.com",
+        "COOKIE_DOMAIN": ".staging.quincejam.com",
+        "QJ_OUTBOX": "1"
+      },
+      // Hyperdrive ids are placeholders named after the config; Plan 08 writes the real ids.
+      "hyperdrive": [
+        { "binding": "HYPERDRIVE", "id": "qj-pg-staging" },
+        { "binding": "HYPERDRIVE_NOCACHE", "id": "qj-pg-staging-nocache" }
+      ],
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs-staging" }],
+      "queues": {
+        "producers": [
+          { "binding": "EVENTS", "queue": "qj-events-staging" },
+          { "binding": "WEBHOOKS", "queue": "qj-webhooks-staging" }
+        ]
+      },
+      "durable_objects": {
+        "bindings": [
+          { "name": "BOARD_ROOM", "class_name": "BoardRoom", "script_name": "qj-rt-staging" },
+          {
+            "name": "WORKSPACE_METER",
+            "class_name": "WorkspaceMeter",
+            "script_name": "qj-rt-staging"
+          },
+          { "name": "SIGNALING", "class_name": "Signaling", "script_name": "qj-rt-staging" }
+        ]
+      },
+      "ai": { "binding": "AI" },
+      "ratelimits": [
+        { "name": "RL_AUTH", "namespace_id": "2001", "simple": { "limit": 20, "period": 60 } },
+        { "name": "RL_API_FREE", "namespace_id": "2002", "simple": { "limit": 300, "period": 60 } },
+        { "name": "RL_API_PRO", "namespace_id": "2003", "simple": { "limit": 3000, "period": 60 } }
+      ],
+      "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "qj_metrics_staging" }]
+    },
+    "production": {
+      "name": "qj-api",
+      "routes": [{ "pattern": "api.quincejam.com", "custom_domain": true }],
+      "observability": { "enabled": true, "head_sampling_rate": 0.1 },
+      "version_metadata": { "binding": "VERSION" },
+      "vars": {
+        "QJ_RUNTIME": "cloudflare",
+        "QJ_ENV": "production",
+        "PUBLIC_WEB_URL": "https://quincejam.com",
+        "PUBLIC_API_URL": "https://api.quincejam.com",
+        "PUBLIC_RT_URL": "https://rt.quincejam.com",
+        "COOKIE_DOMAIN": ".quincejam.com"
+      },
+      "hyperdrive": [
+        { "binding": "HYPERDRIVE", "id": "qj-pg-production" },
+        { "binding": "HYPERDRIVE_NOCACHE", "id": "qj-pg-production-nocache" }
+      ],
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs" }],
+      "queues": {
+        "producers": [
+          { "binding": "EVENTS", "queue": "qj-events" },
+          { "binding": "WEBHOOKS", "queue": "qj-webhooks" }
+        ]
+      },
+      "durable_objects": {
+        "bindings": [
+          { "name": "BOARD_ROOM", "class_name": "BoardRoom", "script_name": "qj-rt" },
+          { "name": "WORKSPACE_METER", "class_name": "WorkspaceMeter", "script_name": "qj-rt" },
+          { "name": "SIGNALING", "class_name": "Signaling", "script_name": "qj-rt" }
+        ]
+      },
+      "ai": { "binding": "AI" },
+      "ratelimits": [
+        { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 20, "period": 60 } },
+        { "name": "RL_API_FREE", "namespace_id": "1002", "simple": { "limit": 300, "period": 60 } },
+        { "name": "RL_API_PRO", "namespace_id": "1003", "simple": { "limit": 3000, "period": 60 } }
+      ],
+      "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "qj_metrics" }]
+    }
+  }
+}

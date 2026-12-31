@@ -1,0 +1,35 @@
+{
+  "name": "@quincejam/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "lint": "biome check .",
+    "check": "tsc --noEmit",
+    "test": "vitest run",
+    "gen": "pnpm run gen:openapi",
+    "gen:openapi": "tsx ../../tools/gen/gen-openapi.ts"
+  },
+  "dependencies": {
+    "@quincejam/adapters": "workspace:*",
+    "@quincejam/auth": "workspace:*",
+    "@quincejam/db": "workspace:*",
+    "@quincejam/entitlements": "workspace:*",
+    "@quincejam/log": "workspace:*",
+    "@quincejam/protocol": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "hono": "catalog:",
+    "hono-openapi": "catalog:",
+    "uuidv7": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "catalog:",
+    "@cloudflare/workers-types": "catalog:",
+    "@quincejam/config": "workspace:*",
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "catalog:"
+  }
+}

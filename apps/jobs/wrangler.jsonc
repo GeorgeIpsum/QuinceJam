@@ -1,0 +1,149 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "qj-jobs",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-07-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "workers_dev": false,
+  "triggers": { "crons": ["*/5 * * * *", "0 3 * * *"] },
+  // Top level is local development. Every deploy names an environment.
+  "version_metadata": { "binding": "VERSION" },
+  "vars": {
+    "QJ_RUNTIME": "cloudflare",
+    "QJ_ENV": "development",
+    "PUBLIC_WEB_URL": "http://localhost:5173",
+    "PUBLIC_API_URL": "http://localhost:5173/api",
+    "PUBLIC_RT_URL": "http://localhost:5173/rt",
+    "QJ_AI_DRIVER": "none"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "local-dev-only",
+      "localConnectionString": "postgres://qj:qj@127.0.0.1:54329/quincejam"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs" }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "BOARD_ROOM", "class_name": "BoardRoom", "script_name": "qj-rt" },
+      { "name": "WORKSPACE_METER", "class_name": "WorkspaceMeter", "script_name": "qj-rt" }
+    ]
+  },
+  "queues": {
+    "producers": [{ "binding": "WEBHOOKS", "queue": "qj-webhooks" }],
+    "consumers": [
+      {
+        "queue": "qj-events",
+        "max_batch_size": 100,
+        "max_batch_timeout": 5,
+        "max_retries": 5,
+        "dead_letter_queue": "qj-dlq"
+      },
+      {
+        "queue": "qj-webhooks",
+        "max_batch_size": 10,
+        "max_retries": 8,
+        "retry_delay": 30,
+        "dead_letter_queue": "qj-dlq"
+      },
+      { "queue": "qj-dlq", "max_batch_size": 100, "max_batch_timeout": 30, "max_retries": 3 }
+    ]
+  },
+  "env": {
+    "staging": {
+      "name": "qj-jobs-staging",
+      "observability": { "enabled": true, "head_sampling_rate": 1 },
+      "version_metadata": { "binding": "VERSION" },
+      "vars": {
+        "QJ_RUNTIME": "cloudflare",
+        "QJ_ENV": "staging",
+        "PUBLIC_WEB_URL": "https://staging.quincejam.com",
+        "PUBLIC_API_URL": "https://api.staging.quincejam.com",
+        "PUBLIC_RT_URL": "https://rt.staging.quincejam.com"
+      },
+      // Hyperdrive ids are placeholders named after the config; Plan 08 writes the real ids.
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "qj-pg-staging-nocache" }],
+      "ai": { "binding": "AI" },
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs-staging" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "BOARD_ROOM", "class_name": "BoardRoom", "script_name": "qj-rt-staging" },
+          {
+            "name": "WORKSPACE_METER",
+            "class_name": "WorkspaceMeter",
+            "script_name": "qj-rt-staging"
+          }
+        ]
+      },
+      "queues": {
+        "producers": [{ "binding": "WEBHOOKS", "queue": "qj-webhooks-staging" }],
+        "consumers": [
+          {
+            "queue": "qj-events-staging",
+            "max_batch_size": 100,
+            "max_batch_timeout": 5,
+            "max_retries": 5,
+            "dead_letter_queue": "qj-dlq-staging"
+          },
+          {
+            "queue": "qj-webhooks-staging",
+            "max_batch_size": 10,
+            "max_retries": 8,
+            "retry_delay": 30,
+            "dead_letter_queue": "qj-dlq-staging"
+          },
+          {
+            "queue": "qj-dlq-staging",
+            "max_batch_size": 100,
+            "max_batch_timeout": 30,
+            "max_retries": 3
+          }
+        ]
+      }
+    },
+    "production": {
+      "name": "qj-jobs",
+      "observability": { "enabled": true, "head_sampling_rate": 0.1 },
+      "version_metadata": { "binding": "VERSION" },
+      "vars": {
+        "QJ_RUNTIME": "cloudflare",
+        "QJ_ENV": "production",
+        "PUBLIC_WEB_URL": "https://quincejam.com",
+        "PUBLIC_API_URL": "https://api.quincejam.com",
+        "PUBLIC_RT_URL": "https://rt.quincejam.com"
+      },
+      "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "qj-pg-production-nocache" }],
+      "ai": { "binding": "AI" },
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "qj-blobs" }],
+      "durable_objects": {
+        "bindings": [
+          { "name": "BOARD_ROOM", "class_name": "BoardRoom", "script_name": "qj-rt" },
+          { "name": "WORKSPACE_METER", "class_name": "WorkspaceMeter", "script_name": "qj-rt" }
+        ]
+      },
+      "queues": {
+        "producers": [{ "binding": "WEBHOOKS", "queue": "qj-webhooks" }],
+        "consumers": [
+          {
+            "queue": "qj-events",
+            "max_batch_size": 100,
+            "max_batch_timeout": 5,
+            "max_retries": 5,
+            "dead_letter_queue": "qj-dlq"
+          },
+          {
+            "queue": "qj-webhooks",
+            "max_batch_size": 10,
+            "max_retries": 8,
+            "retry_delay": 30,
+            "dead_letter_queue": "qj-dlq"
+          },
+          { "queue": "qj-dlq", "max_batch_size": 100, "max_batch_timeout": 30, "max_retries": 3 }
+        ]
+      }
+    }
+  }
+}
