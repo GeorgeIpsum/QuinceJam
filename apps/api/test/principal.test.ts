@@ -1,15 +1,15 @@
 import { env } from "cloudflare:workers";
 import { generateApiKey, hashSharePassword } from "@quincejam/auth";
 import { apiKeys, member, shareLinks } from "@quincejam/db";
-import { makeApiKey, makeBoard, makeMember, makeShareLink } from "@quincejam/db/testing";
-import { resolveEntitlements } from "@quincejam/entitlements";
+import { makeApiKey, makeBoard, makeMember, makeShareLink, makeUser } from "@quincejam/db/testing";
+import { type Entitlements, resolveEntitlements } from "@quincejam/entitlements";
 import { getFakeCalls, setFakeMeter } from "@quincejam/protocol/testing";
 import { and, eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { beforeEach, expect, it } from "vitest";
 import { createApp } from "../src/app";
-import { rateLimit } from "../src/middleware";
-import { api, bearer, guest, probe, reset, rl, signIn, testDb } from "./helpers";
+import { forgetTier, rateLimit } from "../src/middleware";
+import { api, bearer, guest, intercept, probe, reset, rl, signIn, testDb } from "./helpers";
 
 const who = probe((app) => app.get("/p", rateLimit("api"), (c) => c.json(c.var.principal)));
 beforeEach(() => reset());
@@ -220,6 +220,13 @@ it("picks the limiter by api.rpm_tier, answers 429 when denied, and counts api.r
   const { key } = await makeApiKey(testDb(), { workspaceId: u.workspaceId, userId: u.userId });
   setFakeMeter({ limits: { "api.requests_per_day": 1 } });
   expect((await who("/p", { headers: bearer(key) })).status).toBe(200);
+  // The key's owner goes with the check, so that an override of that user decides the limit.
+  expect(getFakeCalls().find(({ method }) => method === "check")?.args[0]).toEqual({
+    workspaceId: u.workspaceId,
+    feature: "api.requests_per_day",
+    delta: 1,
+    userId: u.userId,
+  });
   const over = await who("/p", { headers: bearer(key) });
   expect([over.status, over.json]).toEqual([
     429,
@@ -242,6 +249,64 @@ it("picks the limiter by api.rpm_tier, answers 429 when denied, and counts api.r
     "RATE_LIMITED",
     "60",
   ]);
+});
+it("caches api.rpm_tier per caller of a workspace until forgetTier drops the workspace", async () => {
+  const u = await signIn();
+  const other = await makeUser(testDb());
+  await makeMember(testDb(), { workspaceId: u.workspaceId, userId: other.id });
+  const { row, key } = await makeApiKey(testDb(), { workspaceId: u.workspaceId, userId: other.id });
+  const reads = () =>
+    getFakeCalls().flatMap(({ method, args }) => (method === "getEntitlements" ? [args[0]] : []));
+  const asUser = { workspaceId: u.workspaceId, userId: u.userId };
+  const asOwner = { workspaceId: u.workspaceId, userId: other.id };
+
+  await who("/p", { headers: u.headers });
+  // The fake meter answers every caller alike, so the next caller is told apart by a new answer.
+  setFakeMeter({ entitlements: resolveEntitlements({ plan: { id: "pro", features: {} } }) });
+  await who("/p", { headers: bearer(key) });
+  expect(reads()).toEqual([asUser, asOwner]);
+  expect([rl.free, rl.pro]).toEqual([[`u:${u.userId}`], [`k:${row.prefix}`]]);
+
+  await who("/p", { headers: u.headers });
+  await who("/p", { headers: bearer(key) });
+  expect(reads()).toEqual([asUser, asOwner]); // both are cached
+  expect(rl.free).toEqual([`u:${u.userId}`, `u:${u.userId}`]);
+
+  forgetTier(u.workspaceId);
+  await who("/p", { headers: u.headers });
+  await who("/p", { headers: bearer(key) });
+  expect(reads()).toEqual([asUser, asOwner, asUser, asOwner]);
+  expect(rl.pro).toEqual([
+    `k:${row.prefix}`,
+    `k:${row.prefix}`,
+    `u:${u.userId}`,
+    `k:${row.prefix}`,
+  ]);
+});
+it("a tier that was read before forgetTier is not cached after it", async () => {
+  const u = await signIn();
+  let answer: (entitlements: Entitlements) => void = () => {};
+  let asked: () => void = () => {};
+  const read = new Promise<Entitlements>((resolve) => {
+    answer = resolve;
+  });
+  const reading = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  const slow = intercept(env.WORKSPACE_METER, "getEntitlements", () => {
+    asked();
+    return read;
+  });
+  const first = who("/p", { headers: u.headers, env: { WORKSPACE_METER: slow } });
+  await reading;
+  forgetTier(u.workspaceId);
+  answer(resolveEntitlements({ plan: { id: "free", features: {} } }));
+  expect((await first).status).toBe(200);
+  expect(rl.free).toEqual([`u:${u.userId}`]); // the request under way keeps the answer it read
+
+  setFakeMeter({ entitlements: resolveEntitlements({ plan: { id: "pro", features: {} } }) });
+  await who("/p", { headers: u.headers });
+  expect(rl.pro).toEqual([`u:${u.userId}`]);
 });
 it("limiter budgets match spec section 7 and /auth sits behind RL_AUTH", async () => {
   const budget = async (binding: RateLimit, key: string) => {
