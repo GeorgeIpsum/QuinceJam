@@ -38,6 +38,9 @@ export function registerTickets(app: Hono<AppEnv>): void {
     validate("param", BoardParamSchema),
     validate("json", TicketRequestSchema),
     async (c) => {
+      // The ticket is dated before the board is read. When the board changes after that read, its
+      // room refuses the tickets issued up to the change, and this one must be among them.
+      const now = Math.floor(Date.now() / 1000);
       const { board, role } = await requireBoard(c, c.req.valid("param").boardId, "viewer", {
         allowShareLink: true,
       });
@@ -66,7 +69,7 @@ export function registerTickets(app: Hono<AppEnv>): void {
           mode: board.roomMode,
           ents,
         },
-        { path: `/v1/boards/${board.id}/ws`, usage: { boardId: board.id } },
+        { path: `/v1/boards/${board.id}/ws`, usage: { boardId: board.id }, now },
       );
       return c.json(ticket, 201);
     },
@@ -173,7 +176,12 @@ async function issueTicket(
     cid: string | undefined;
     ents: Entitlements;
   },
-  opts: { path: string; usage: { boardId: string | null; meta?: Record<string, unknown> } },
+  opts: {
+    path: string;
+    usage: { boardId: string | null; meta?: Record<string, unknown> };
+    /** Epoch seconds; the time of the call when left out. */
+    now?: number;
+  },
 ): Promise<Ticket> {
   const { ents, cid = uuidv7(), ...rest } = input;
   const userId = callerId(c);
@@ -186,6 +194,7 @@ async function issueTicket(
       lim: ticketLimits(ents),
     },
     c.env,
+    { now: opts.now },
   );
   await recordUsage(c.var.db("nocache"), {
     workspaceId: claims.wid,

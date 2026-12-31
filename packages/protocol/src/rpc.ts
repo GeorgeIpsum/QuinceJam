@@ -21,6 +21,11 @@ export interface BoardRoomStats {
 export interface BoardRoomRpc {
   /** Closes every socket tagged u:{uid} with code 4401. */
   revoke(uid: string, meta?: RpcMeta): Promise<{ closed: number }>;
+  /**
+   * Closes every live socket with a fatal REVOKED error and code 4401, and from then on refuses
+   * every ticket issued up to this moment (`iat` not after the room's clock, in whole seconds).
+   */
+  revokeAll(meta?: RpcMeta): Promise<{ closed: number }>;
   stats(meta?: RpcMeta): Promise<BoardRoomStats>;
   /** Foundation: frontiers must be null (current state). Forces a snapshot to blobs and returns its key. Non-null throws NOT_IMPLEMENTED. */
   exportAt(

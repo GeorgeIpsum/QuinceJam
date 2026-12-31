@@ -573,7 +573,8 @@ git commit -m "feat(sdk): realtime Transport with WebSocket and memory implement
   export const RECONNECT_BASE_MS = 250;
   export const RECONNECT_MAX_MS = 10_000;
   export const MAX_CONNECT_FAILURES = 5;
-  export const NO_RECONNECT_CODES = [1000, 1008, 1009, 4401, 4410] as const;
+  export const REVOKED_RETRY_MIN_MS = 1_000;
+  export const NO_RECONNECT_CODES = [1000, 1008, 1009, 4410] as const;      // 4401 is not final: spec/ws-protocol.md section 7
   ```
   `index.ts` re-exports this file, `./transport`, and from the vendored protocol: `FRAME`, `frame`, `encodeFrame`, `decodeFrame`, `Frame`, `Peer`, `QjError`, `ErrorBody`, `WS_CLOSE`, `MAX_FRAME_BYTES`, `PROTOCOL_VERSION`, `FRAMES_PER_SECOND`, `DOC_CODEC`, `DOC_SCHEMA_VERSION`.
 
@@ -584,6 +585,7 @@ git commit -m "feat(sdk): realtime Transport with WebSocket and memory implement
   - A frame that `decodeFrame` rejects emits `error({ code: "BAD_FRAME", ... }, false)`; the connection stays up.
   - One `getTicket()` call per connection attempt.
   - After a close whose code is not in `NO_RECONNECT_CODES`: status `reconnecting`, wait `min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** attempt) * (0.5 + Math.random() / 2)`, try again. `attempt` resets to 0 on `HELLO`.
+  - Close 4401 is not in `NO_RECONNECT_CODES` (`spec/ws-protocol.md` section 7: `REVOKED` is not final; the board closes every socket when it is deleted, archived or hidden, also those of users who keep access). After a 4401 close, and after any attempt that ended before `HELLO`, the wait is `Math.max(REVOKED_RETRY_MIN_MS, <the wait above>)`: a ticket issued in the second of the close is refused, and a browser sees that refusal only as a failed connection. The new ticket may carry a lower role; the consumer reads it from the next `hello`. After 4401 the client is final only through the two rules below.
   - `MAX_CONNECT_FAILURES` consecutive attempts that end before `HELLO` (transport closed, or `getTicket` rejected) end in `closed` with `close({ code: 1006, reason: "connect_failed", willReconnect: false })`.
   - `getTicket` rejecting with a numeric `status` of 401, 403 or 404 ends immediately in `closed` with `close({ code: 4401, reason: <error.code or "UNAUTHENTICATED">, willReconnect: false })`.
 
@@ -661,12 +663,40 @@ test("a dropped connection reconnects with a new ticket", async () => {
   expect(h.client.status).toBe("open"); expect(h.getTicket).toHaveBeenCalledTimes(2);
 });
 
-test.each([4401, 4410, 1008, 1009])("close %i is final", async (code) => {
+test.each([4410, 1008, 1009])("close %i is final", async (code) => {
   const h = harness(); const closes: unknown[] = []; h.client.on("close", (e) => closes.push(e));
   await h.tick(); h.server().send(hello()); await h.tick();
   h.server().close(code, "bye"); await h.tick(60_000);
   expect(h.client.status).toBe("closed"); expect(h.getTicket).toHaveBeenCalledTimes(1);
   expect(closes).toEqual([{ code, reason: "bye", willReconnect: false }]);
+});
+
+test("close 4401 is not final: a new ticket after at least one second", async () => {
+  const h = harness(); const closes: unknown[] = []; h.client.on("close", (e) => closes.push(e));
+  await h.tick(); h.server().send(hello()); await h.tick();
+  h.server().close(4401, "revoked"); await h.tick(999);
+  expect(h.client.status).toBe("reconnecting"); expect(h.getTicket).toHaveBeenCalledTimes(1);
+  await h.tick(1); expect(h.getTicket).toHaveBeenCalledTimes(2);
+  h.server().close(1006, ""); await h.tick(999);                         // the upgrade was refused: same minimum wait
+  expect(h.getTicket).toHaveBeenCalledTimes(2);
+  await h.tick(1); h.server().send(hello({ role: "viewer" })); await h.tick();
+  expect(h.client.status).toBe("open"); expect(h.getTicket).toHaveBeenCalledTimes(3);
+  expect(h.client.hello?.role).toBe("viewer");
+  expect(closes[0]).toEqual({ code: 4401, reason: "revoked", willReconnect: true });
+});
+
+test("after 4401, a refused ticket is final", async () => {
+  let calls = 0;
+  const h = harness({ ticket: async () => {
+    if (calls++ > 0) throw Object.assign(new Error("gone"), { status: 404, code: "NOT_FOUND" });
+    return { ticket: "t", ws_url: "ws://rt.test/x?ticket=t" };
+  } });
+  const closes: unknown[] = []; h.client.on("close", (e) => closes.push(e));
+  await h.tick(); h.server().send(hello()); await h.tick();
+  h.server().close(4401, "revoked"); await h.tick(60_000);
+  expect(h.client.status).toBe("closed"); expect(h.getTicket).toHaveBeenCalledTimes(2);
+  expect(closes).toEqual([{ code: 4401, reason: "revoked", willReconnect: true },
+    { code: 4401, reason: "NOT_FOUND", willReconnect: false }]);
 });
 
 test("gives up after 5 attempts that never reach HELLO", async () => {
@@ -1840,11 +1870,12 @@ git commit -m "feat(cli): qj login and qj boards list"
   ```
   `watch` behaviour, one line per event on stdout:
   - Mint a ticket, connect to `ws_url` as given. One ticket per attempt.
-  - Upgrade rejected with HTTP 4xx: print `error: <code>: <message>` from the JSON body (plus ` (<feature_key> <current>/<limit>)` when `feature_key` is present) and exit 1 without retrying. HTTP 5xx and network errors are retried.
+  - Upgrade rejected with HTTP 4xx: print `error: <code>: <message>` from the JSON body (plus ` (<feature_key> <current>/<limit>)` when `feature_key` is present) and exit 1 without retrying. The exception is HTTP 401 with code `REVOKED`, which is retried like a 4401 close (the 4401 rule below). HTTP 5xx and network errors are retried.
   - `HELLO`: print `hello seq=<seq> peers=<n> codec=<codec> role=<role>`, where `<n>` counts the peers whose `cid` differs from the `cid` of the HELLO (contract 5.9: `peers` lists the other live sockets and never the receiver, so the filter is defensive only); a codec other than `loro-v1` is `error: unsupported codec <codec>`, exit 1; then send `encode_sync(doc.version_vector())`. The local document starts as `BoardDoc::from_bytes(&[])`, so the first sync asks for everything.
   - `UPDATE`, `SYNC_REPLY`, `SNAPSHOT` with a non-empty payload: import, print `update bytes=<n> notes=<count>`, and with `--text` print `board_to_text` after it. A payload Loro rejects prints `warn: undecodable update (<n> bytes)` on stderr and the loop continues.
   - `JOIN`: `join cid=<cid> uid=<uid> role=<role>`. `LEAVE`: `leave cid=<cid>`. `ERROR`: stderr `error: <code>: <message>`.
-  - Close 4401: stderr `error: access revoked (4401)`, exit 1. Close 4410, 1008 or 1009: stderr `error: closed <code> <reason>`, exit 1. Any other close: reconnect with a new ticket after 250 ms, doubling to at most 10 s; 5 consecutive attempts without `HELLO` exit 1 with `error: connect_failed`.
+  - Close 4410, 1008 or 1009: stderr `error: closed <code> <reason>`, exit 1. Any other close: reconnect with a new ticket after 250 ms, doubling to at most 10 s; 5 consecutive attempts without `HELLO` exit 1 with `error: connect_failed`.
+  - Close 4401 is not final (`spec/ws-protocol.md` section 7): print `warn: access revoked (4401), reconnecting` on stderr, wait at least 1,000 ms (the larger of that and the current backoff), mint a new ticket and connect again. The same wait applies after an upgrade rejected with 401 `REVOKED`. A ticket request the api refuses with 401, 403 or 404 ends the command: `error: <code>: <message>`, exit 1. The `HELLO` of the new connection prints the role the user has now.
   - `--once`: exit 0 after the first `SYNC_REPLY` or `SNAPSHOT` that follows `HELLO`. Ctrl-C: close with 1000, exit 0.
 
 - [ ] **Step 1: Copy the schema**
@@ -1910,12 +1941,26 @@ async fn watch_once_syncs_and_prints_the_board() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn revocation_exits_1_without_reconnecting() {
-    // room: send HELLO, then close with code 4401 and reason "revoked".
+async fn revocation_reconnects_with_a_new_ticket() {
+    // room accepts twice: first connection sends HELLO (role editor) then closes with code 4401 and reason "revoked";
+    // second sends HELLO with role viewer and an empty SYNC_REPLY.
+    let started = std::time::Instant::now();
+    let out = run_qj(&["board", "watch", BOARD, "--once", "--api", &api.base_url(), "--token", KEY]).await;
+    assert_eq!(out.status.code(), Some(0));
+    assert!(started.elapsed() >= std::time::Duration::from_secs(1));     // a ticket of the same second would be refused
+    assert!(String::from_utf8(out.stderr).unwrap().contains("warn: access revoked (4401), reconnecting"));
+    assert!(String::from_utf8(out.stdout).unwrap().contains("role=viewer"));
+    ticket.assert_calls(2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_ticket_after_revocation_exits_1() {
+    // room: send HELLO; then, before closing with code 4401, the script deletes `ticket` and mocks the same route
+    // with status 404 and body {"code":"NOT_FOUND","message":"Board not found"} (`gone`).
     let out = run_qj(&["board", "watch", BOARD, "--api", &api.base_url(), "--token", KEY]).await;
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8(out.stderr).unwrap().contains("access revoked (4401)"));
-    ticket.assert();            // exactly one ticket was minted
+    assert!(String::from_utf8(out.stderr).unwrap().contains("error: NOT_FOUND: Board not found"));
+    gone.assert();              // one more ticket request, and no third
 }
 
 #[tokio::test(flavor = "multi_thread")]

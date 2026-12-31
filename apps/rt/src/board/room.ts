@@ -284,25 +284,25 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
       sendError(ws, new QjError("REVOKED"), true);
       shut(ws, WS_CLOSE.UNAUTHORIZED, "revoked");
     }
-    const closed = sockets.length;
-    const { boardId, workspaceId } = this.store.meta();
-    if (closed > 0 && boardId !== null && workspaceId !== null) {
-      await this.events.send(
-        makeMessage<AuditMessage>({
-          type: "audit.record",
-          workspaceId,
-          actorType: "system",
-          actorId: "qj-rt",
-          action: "board.revoke",
-          targetType: "board",
-          targetId: boardId,
-          meta: { uid, closed },
-          createdAt: Date.now(),
-          ...(meta?.reqId === undefined ? {} : { reqId: meta.reqId }),
-        }),
-      );
+    await this.auditRevoke({ uid, closed: sockets.length }, meta);
+    return { closed: sockets.length };
+  }
+
+  /**
+   * For a change that takes access from people the api cannot list cheaply: the board was deleted,
+   * archived, or is no longer visible to its workspace. The time is stored first, so that a ticket
+   * issued before the change opens nothing afterwards either. Everyone who keeps access needs a
+   * ticket issued in a later second.
+   */
+  async revokeAll(meta?: RpcMeta): Promise<{ closed: number }> {
+    this.store.revokeBefore(Math.floor(Date.now() / 1000));
+    const sockets = liveSockets(this.ctx);
+    for (const ws of sockets) {
+      sendError(ws, new QjError("REVOKED"), true);
+      shut(ws, WS_CLOSE.UNAUTHORIZED, "revoked");
     }
-    return { closed };
+    await this.auditRevoke({ all: true, closed: sockets.length }, meta);
+    return { closed: sockets.length };
   }
 
   /** Does not load the engine. */
@@ -364,7 +364,11 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     boardId: string,
   ): Promise<{ claims: TicketClaims; engine: SyncEngine }> {
     const claims = await authenticate(request, this.env, { id: boardId, modes: [ROOM_MODE] });
+    // Before the load, so that a refused ticket does not give an unopened room its identity.
+    this.assertNotRevoked(claims);
     const engine = await this.ensureLoaded(claims);
+    // And after it: `revokeAll` may have run while the document was read from blob storage.
+    this.assertNotRevoked(claims);
     // Refuses a ticket of another workspace, also when that ticket waited for someone else's load.
     this.store.setIdentity(claims.bid, claims.wid);
     return { claims, engine };
@@ -383,6 +387,7 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     // Before the body: only an editor can make the room read one, and never more than one frame.
     if (!canEdit(role)) throw new QjError("READ_ONLY");
     const bytes = await readBody(request, MAX_FRAME_BYTES);
+    this.assertNotRevoked(claims); // the body may have taken its time
     await this.acceptUpdate(bytes, { uid, role, lim, rid });
     return Response.json({ accepted: true }, { status: 202 });
   }
@@ -590,6 +595,48 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     this.pending.authors.clear();
     this.pending.dirty = false;
     this.pending.rid = null;
+  }
+
+  /** Throws REVOKED for a ticket issued no later than the last `revokeAll`. */
+  private assertNotRevoked({ iat }: TicketClaims): void {
+    const { revokedBefore } = this.store.meta();
+    if (revokedBefore !== null && iat <= revokedBefore) throw new QjError("REVOKED");
+  }
+
+  /**
+   * Records sockets closed by a revocation. A call that closed none leaves no trace. A failed send
+   * is logged and not thrown: the sockets are closed by then, and a caller that retried a rejected
+   * call would close none and so record nothing either.
+   */
+  private async auditRevoke(
+    closed: { uid: string; closed: number } | { all: true; closed: number },
+    meta?: RpcMeta,
+  ): Promise<void> {
+    const { boardId, workspaceId } = this.store.meta();
+    if (closed.closed === 0 || boardId === null || workspaceId === null) return;
+    try {
+      await this.events.send(
+        makeMessage<AuditMessage>({
+          type: "audit.record",
+          workspaceId,
+          actorType: "system",
+          actorId: "qj-rt",
+          action: "board.revoke",
+          targetType: "board",
+          targetId: boardId,
+          meta: closed,
+          createdAt: Date.now(),
+          ...(meta?.reqId === undefined ? {} : { reqId: meta.reqId }),
+        }),
+      );
+    } catch (err) {
+      this.log.error("board.revoke audit not sent", {
+        err,
+        bid: boardId,
+        reqId: meta?.reqId,
+        closed: closed.closed,
+      });
+    }
   }
 
   /** Throws when the board has no free editor slot; sockets about to be replaced hold none. */

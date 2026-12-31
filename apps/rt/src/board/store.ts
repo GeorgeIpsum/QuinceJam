@@ -14,6 +14,8 @@ export interface BoardMeta {
   sizeBytes: number;
   flushedVv: Uint8Array | null;
   snapshotAt: number | null;
+  /** Epoch seconds. A ticket issued then or earlier is refused; null when none is. */
+  revokedBefore: number | null;
 }
 
 type MetaKey =
@@ -26,7 +28,8 @@ type MetaKey =
   | "snapshot_key"
   | "size_bytes"
   | "flushed_vv"
-  | "snapshot_at";
+  | "snapshot_at"
+  | "revoked_before";
 
 /** The persisted state of one board. Expects the tables of `migrateBoardRoom`. */
 export class BoardStore {
@@ -56,6 +59,7 @@ export class BoardStore {
       sizeBytes: integer("size_bytes") ?? 0,
       flushedVv: blob("flushed_vv"),
       snapshotAt: integer("snapshot_at"),
+      revokedBefore: integer("revoked_before"),
     };
   }
 
@@ -75,6 +79,11 @@ export class BoardStore {
       this.setMeta("codec", DOC_CODEC);
       this.setMeta("schema_version", DOC_SCHEMA_VERSION);
     });
+  }
+
+  /** Refuses the tickets issued up to `at`, in epoch seconds. Never moves the time back. */
+  revokeBefore(at: number): void {
+    this.setMeta("revoked_before", Math.max(at, this.meta().revokedBefore ?? 0));
   }
 
   /** The highest seq ever persisted, also when its row was folded into a snapshot; 0 when empty. */

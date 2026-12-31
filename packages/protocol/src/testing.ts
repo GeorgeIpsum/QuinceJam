@@ -72,6 +72,11 @@ export class FakeBoardRoom extends DurableObject implements BoardRoomRpc {
     return { closed: 0 };
   }
 
+  async revokeAll(): Promise<{ closed: number }> {
+    record("board", "revokeAll");
+    return { closed: 0 };
+  }
+
   async stats(): Promise<BoardRoomStats> {
     record("board", "stats");
     return {
