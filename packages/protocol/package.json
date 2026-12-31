@@ -2,6 +2,7 @@
   "name": "@quincejam/protocol",
   "version": "0.0.0",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     "./errors": "./src/errors.ts",

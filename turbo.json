@@ -112,6 +112,7 @@
         "$TURBO_ROOT$/.gitleaksignore",
         "$TURBO_ROOT$/deny.toml",
         "$TURBO_ROOT$/SECURITY.md",
+        "$TURBO_ROOT$/LICENSE",
         "$TURBO_ROOT$/dev/**",
         "$TURBO_ROOT$/apps/*/Dockerfile",
         "$TURBO_ROOT$/apps/*/compose*.yaml",

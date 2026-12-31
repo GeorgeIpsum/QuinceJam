@@ -69,6 +69,10 @@ describe.each(MEMBERS)("%s", (dir, name, exportKeys) => {
     expect(pkg.type).toBe("module");
   });
 
+  it("declares the license of the repository", () => {
+    expect(pkg.license).toBe("GPL-3.0-only");
+  });
+
   it("exposes exactly the subpaths of index 3.1", () => {
     expect(Object.keys(pkg.exports ?? {}).sort()).toEqual(exportKeys);
   });

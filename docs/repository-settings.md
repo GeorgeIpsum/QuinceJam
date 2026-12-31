@@ -122,4 +122,4 @@ B1 to B3 are in place. Before B1, nothing required a pull request or a green che
 ## Not a repository setting
 
 - Two-factor authentication on the owner's account: github.com/settings/security.
-- No `LICENSE` file exists yet, so the terms for using the code and for contributions are undefined (`gh api repos/GeorgeIpsum/QuinceJam --jq .license` reads `null`). That is the owner's decision; `CONTRIBUTING.md` gets a licensing section with it.
+- The license is GPL-3.0-only: the text is in `LICENSE`, and every `package.json` and the Cargo workspace declare it (`gh api repos/GeorgeIpsum/QuinceJam --jq .license.spdx_id` reads `GPL-3.0` once the file is on `main`). The terms for contributions are in the "License" section of `CONTRIBUTING.md`.

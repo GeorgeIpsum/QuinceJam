@@ -56,6 +56,17 @@ describe("Cargo workspace", () => {
     expect(readText("crates/qj-sdk/Cargo.toml")).toContain('name = "qj-sdk"');
     expect(readText("crates/qj-cli/Cargo.toml")).toMatch(/\[\[bin\]\]\nname = "qj"/);
   });
+
+  it("declares the license once, and every crate inherits it", () => {
+    expect(readText("Cargo.toml")).toMatch(
+      /\[workspace\.package\]\n(?:[^[\n].*\n)*license = "GPL-3\.0-only"\n/,
+    );
+    for (const crate of ["qj-doc", "qj-sdk", "qj-cli"]) {
+      const toml = readText(`crates/${crate}/Cargo.toml`);
+      expect(toml, crate).toContain("license.workspace = true\n");
+      expect(toml, crate).not.toMatch(/^license(-file)? *=/m);
+    }
+  });
 });
 
 describe("Go workspace", () => {

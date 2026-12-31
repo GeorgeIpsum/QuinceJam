@@ -11,6 +11,13 @@ describe("root package.json", () => {
     expect(readText(".node-version").trim()).toBe("22.24.0");
   });
 
+  it("declares GPL-3.0-only, the license whose text the LICENSE file holds", () => {
+    expect(pkg.license).toBe("GPL-3.0-only");
+    const lines = readText("LICENSE").split("\n");
+    expect(lines[0]?.trim()).toBe("GNU GENERAL PUBLIC LICENSE");
+    expect(lines[1]?.trim()).toBe("Version 3, 29 June 2007");
+  });
+
   it("defines every root script of index section 7", () => {
     expect(pkg.scripts).toEqual({
       dev: "turbo run dev --filter=@quincejam/web --filter=@quincejam/doc-engine-wasm",

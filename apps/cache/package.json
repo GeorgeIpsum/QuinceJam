@@ -1,6 +1,7 @@
 {
   "name": "@quincejam/cache",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "build": "wrangler deploy --dry-run --outdir dist",
