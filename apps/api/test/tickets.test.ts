@@ -1,15 +1,28 @@
+import { env } from "cloudflare:workers";
 import type { ApiScope } from "@quincejam/auth";
 import { TEST_TICKET_SECRET } from "@quincejam/auth/testing";
 import { verifyTicket } from "@quincejam/auth/ticket";
 import { shareLinks, usageEvents } from "@quincejam/db";
 import { makeApiKey, makeShareLink } from "@quincejam/db/testing";
 import { type PlanInput, resolveEntitlements } from "@quincejam/entitlements";
+import { workspaceMeterStub } from "@quincejam/protocol/rpc";
 import { setFakeMeter, setFakeSignaling } from "@quincejam/protocol/testing";
 import { eq } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ApiEnv } from "../src/env";
-import { api, bearer, guest, type Res, reset, rl, signIn, testDb, UUID_V7 } from "./helpers";
+import {
+  api,
+  bearer,
+  guest,
+  intercept,
+  type Res,
+  reset,
+  rl,
+  signIn,
+  testDb,
+  UUID_V7,
+} from "./helpers";
 
 const claimsOf = (r: Res) => verifyTicket(r.json.ticket, { TICKET_SECRET: TEST_TICKET_SECRET });
 const ents = (features: PlanInput["features"]) => ({
@@ -296,4 +309,25 @@ it("TURN credentials come from Cloudflare and degrade cleanly", async () => {
   expect((await mint(turn)).status).toBe(502);
   spy.mockRejectedValueOnce(new TypeError("network down"));
   expect((await mint(turn)).status).toBe(502);
+});
+
+it("dates a ticket before it reads the board, so that a change made meanwhile is not older than the ticket", async () => {
+  const { u, url } = await setup();
+  let changedAt = 0;
+  const WORKSPACE_METER = intercept(
+    env.WORKSPACE_METER,
+    "getEntitlements",
+    async (input: { workspaceId: string }) => {
+      // The board has been read by now. A change of it that is committed here revokes at this
+      // time or later, and the room refuses the tickets issued up to then.
+      changedAt = Math.floor(Date.now() / 1000);
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      return workspaceMeterStub(env.WORKSPACE_METER, input.workspaceId).getEntitlements(input);
+    },
+  );
+  const res = await api.post(url, {}, u.headers, { WORKSPACE_METER });
+  expect(res.status).toBe(201);
+  const { iat } = await claimsOf(res);
+  expect(changedAt).toBeGreaterThan(0);
+  expect(iat).toBeLessThanOrEqual(changedAt);
 });

@@ -19,6 +19,7 @@ import { op } from "../lib/describe";
 import { toBoard } from "../lib/dto";
 import { audit, domainEvent } from "../lib/events";
 import { decodeTimeCursor, encodeCursor } from "../lib/pagination";
+import { revokeAllSockets } from "../lib/room";
 import { slugify } from "../lib/slug";
 import { releaseEntitlement, requireAuth, requireEntitlement, validate } from "../middleware";
 
@@ -108,12 +109,17 @@ export function registerBoards(app: Hono<AppEnv>): void {
       const { board } = await requireBoard(c, c.req.valid("param").boardId, "editor");
       const { title, visibility, archived } = c.req.valid("json");
       const now = new Date();
-      const row = await updateLiveBoard(c, board, {
+      const { before, row } = await updateLiveBoard(c, board, {
         title,
         visibility,
         archivedAt: archived === undefined ? undefined : archived ? now : null,
         updatedAt: now,
       });
+      // Open sockets keep the role of their ticket. Members were editors through the visibility,
+      // and an archived board is read-only, so both changes end every socket: one call for both.
+      const hidden = before.visibility === "workspace" && row.visibility !== "workspace";
+      const archivedNow = before.archivedAt === null && row.archivedAt !== null;
+      if (hidden || archivedNow) revokeAllSockets(c, row);
       publish(c, row, "board.update", "board.updated");
       return c.json(toBoard(row));
     },
@@ -132,7 +138,8 @@ export function registerBoards(app: Hono<AppEnv>): void {
     async (c) => {
       const { board } = await requireBoard(c, c.req.valid("param").boardId, "owner");
       const now = new Date();
-      const row = await updateLiveBoard(c, board, { deletedAt: now, updatedAt: now });
+      const { row } = await updateLiveBoard(c, board, { deletedAt: now, updatedAt: now });
+      revokeAllSockets(c, row); // before the release, which can take two calls of the meter
       await releaseEntitlement(c, row.workspaceId, QUOTA);
       publish(c, row, "board.delete", "board.deleted");
       return c.body(null, 204);
@@ -224,24 +231,24 @@ async function createBoard(
   });
 }
 
-/** Of two concurrent deletes only one finds the board, so its quota is released once. */
+/**
+ * Changes a board that is not deleted and returns it as it was and as it is. The row lock makes
+ * changes of one board wait for each other, so each sees what the one before it left: of two
+ * concurrent deletes only one finds the board, and its quota is released once.
+ */
 async function updateLiveBoard(
   c: Context<AppEnv>,
   { id, workspaceId }: BoardRow,
   values: Partial<typeof boards.$inferInsert>,
-): Promise<BoardRow> {
-  const [row] = await withWorkspace(
-    c.var.db("nocache"),
-    { workspaceId, userId: callerId(c) },
-    (tx) =>
-      tx
-        .update(boards)
-        .set(values)
-        .where(and(eq(boards.id, id), isNull(boards.deletedAt)))
-        .returning(),
-  );
-  if (!row) throw new QjError("NOT_FOUND", "Board not found");
-  return row;
+): Promise<{ before: BoardRow; row: BoardRow }> {
+  const isLive = and(eq(boards.id, id), isNull(boards.deletedAt));
+  return withWorkspace(c.var.db("nocache"), { workspaceId, userId: callerId(c) }, async (tx) => {
+    const [before] = await tx.select().from(boards).where(isLive).for("no key update");
+    if (!before) throw new QjError("NOT_FOUND", "Board not found");
+    const [row] = await tx.update(boards).set(values).where(isLive).returning();
+    if (!row) throw new Error("The board update returned no row");
+    return { before, row };
+  });
 }
 
 function publish(

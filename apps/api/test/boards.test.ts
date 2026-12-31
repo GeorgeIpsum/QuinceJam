@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { boardAcl } from "@quincejam/db";
 import { makeApiKey, makeMember, makeShareLink } from "@quincejam/db/testing";
 import { type MeterCheckInput, workspaceMeterStub } from "@quincejam/protocol/rpc";
-import { setFakeMeter } from "@quincejam/protocol/testing";
+import { getFakeCalls, setFakeMeter } from "@quincejam/protocol/testing";
 import { eq } from "drizzle-orm";
 import { beforeEach, expect, it } from "vitest";
 import type { ApiEnv } from "../src/env";
@@ -29,6 +29,9 @@ const create = (
   bindings?: Partial<ApiEnv>,
 ) => api.post("/v1/boards", body, u.headers, bindings);
 const titles = (r: Res) => (r.json.items as { title: string }[]).map((b) => b.title);
+/** How often every socket of a board was closed since the last `reset()`. */
+const revocations = () =>
+  getFakeCalls().filter((c) => c.kind === "board" && c.method === "revokeAll").length;
 beforeEach(() => reset());
 
 it("creates a hosted loro board owned by its creator", async () => {
@@ -276,4 +279,101 @@ it("releases a unit on delete while the workspace is above a lowered limit", asy
   });
   const over = await create(u);
   expect([over.status, over.json.current, over.json.limit]).toEqual([429, 2, 1]);
+});
+
+it("closes the sockets of a board once when it is deleted", async () => {
+  const u = await signIn();
+  const path = `/v1/boards/${(await create(u)).json.id}`;
+  expect(revocations()).toBe(0);
+  expect([(await api.del(path, u.headers)).status, revocations()]).toEqual([204, 1]);
+  expect([(await api.del(path, u.headers)).status, revocations()]).toEqual([404, 1]);
+});
+
+it("closes the sockets of a board when it leaves the workspace's view or is archived, and only then", async () => {
+  setFakeMeter({ limits: { [QUOTA]: null } });
+  const u = await signIn();
+  /** The number of revocations that the PATCHes cause, one after the other, on a new board. */
+  const caused = async (visibility: string, ...bodies: object[]) => {
+    const path = `/v1/boards/${(await create(u, { title: "T", visibility })).json.id}`;
+    const counts: number[] = [];
+    for (const body of bodies) {
+      const before = revocations();
+      expect((await api.patch(path, body, u.headers)).status).toBe(200);
+      counts.push(revocations() - before);
+    }
+    return counts;
+  };
+
+  expect(await caused("workspace", { visibility: "private" })).toEqual([1]);
+  expect(await caused("workspace", { visibility: "link" })).toEqual([1]);
+  expect(
+    await caused(
+      "workspace",
+      { title: "T2" },
+      { visibility: "workspace" },
+      { title: "T3", visibility: "workspace" },
+    ),
+  ).toEqual([0, 0, 0]);
+  expect(
+    await caused(
+      "private",
+      { visibility: "workspace" },
+      { visibility: "private" },
+      { visibility: "link" }, // private to link: no member had a role through the visibility
+      { visibility: "private" },
+    ),
+  ).toEqual([0, 1, 0, 0]);
+
+  expect(
+    await caused("private", { archived: true }, { archived: true }, { archived: false }),
+  ).toEqual([1, 0, 0]);
+  // Both reasons in one request are one call.
+  expect(await caused("workspace", { archived: true, visibility: "private" })).toEqual([1]);
+  expect(await caused("workspace", { archived: true }, { visibility: "private" })).toEqual([1, 1]);
+});
+
+it("answers and audits a delete, an archive and a change of visibility when the room cannot be reached, retrying once", async () => {
+  setFakeMeter({ limits: { [QUOTA]: null } });
+  const u = await signIn();
+  const down = () => Promise.reject(new Error("room down"));
+  const room = (revokeAll: (attempt: number) => Promise<unknown> | undefined) => {
+    let attempts = 0;
+    return { BOARD_ROOM: intercept(env.BOARD_ROOM, "revokeAll", () => revokeAll(++attempts)) };
+  };
+  const requests: [status: number, send: (path: string, env: Partial<ApiEnv>) => Promise<Res>][] = [
+    [200, (path, bindings) => api.patch(path, { visibility: "private" }, u.headers, bindings)],
+    [200, (path, bindings) => api.patch(path, { archived: true }, u.headers, bindings)],
+    [204, (path, bindings) => api.del(path, u.headers, bindings)],
+  ];
+  for (const [status, send] of requests) {
+    const id = (await create(u, { title: "T", visibility: "workspace" })).json.id;
+    const failed = await withLogs(() => send(`/v1/boards/${id}`, room(down)));
+    expect(failed.res.status).toBe(status);
+    expect(failed.errors).toMatchObject([
+      { msg: "could not revoke board sockets", bid: id, err: { message: "room down" } },
+    ]);
+    expect(audits().at(-1)).toBe(status === 204 ? "board.delete" : "board.update");
+    expect(revocations()).toBe(0);
+  }
+
+  // One failure is retried, and the call goes through.
+  const id = (await create(u)).json.id;
+  const retried = await withLogs(() =>
+    api.del(
+      `/v1/boards/${id}`,
+      u.headers,
+      room((attempt) => (attempt === 1 ? down() : undefined)),
+    ),
+  );
+  expect([retried.res.status, retried.errors, revocations()]).toEqual([204, [], 1]);
+});
+
+it("sees one before and one after of a board in every change, so that concurrent changes revoke once", async () => {
+  const u = await signIn();
+  const path = `/v1/boards/${(await create(u, { title: "T", visibility: "workspace" })).json.id}`;
+  const all = await Promise.all(
+    Array.from({ length: 4 }, () => api.patch(path, { visibility: "private" }, u.headers)),
+  );
+  expect(all.map((res) => res.status)).toEqual([200, 200, 200, 200]);
+  expect(revocations()).toBe(1);
 });
