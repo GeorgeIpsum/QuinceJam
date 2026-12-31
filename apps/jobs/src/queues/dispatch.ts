@@ -2,6 +2,7 @@ import { QUEUE_NAMES } from "@quincejam/protocol/constants";
 import { createDeps, type DepsOverrides } from "../deps";
 import type { JobsEnv } from "../env";
 import { consumeEvents } from "./events";
+import { consumeWebhooks } from "./webhooks";
 
 export type BaseQueue = "qj-events" | "qj-webhooks" | "qj-dlq";
 
@@ -36,6 +37,9 @@ export async function handleQueue(
     switch (baseQueueName(batch.queue)) {
       case "qj-events":
         await consumeEvents(deps, batch);
+        return;
+      case "qj-webhooks":
+        await consumeWebhooks(deps, batch);
         return;
       default:
         deps.log.error("queue.unknown", { queue: batch.queue, size: batch.messages.length });
