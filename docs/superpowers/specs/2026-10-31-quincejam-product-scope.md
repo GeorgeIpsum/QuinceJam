@@ -4,7 +4,7 @@ Date: 2026-10-31. Status: approved in conversation; this document records the pr
 
 ## 1. What QuinceJam is
 
-A FigJam replacement: an infinite collaborative whiteboard for diagramming, sticky-note brainstorming, personal thinking, and live workshops. Open source under AGPL-3.0, hosted at quincejam.com as a free-with-limits product, and self-hostable from one Docker image.
+A FigJam replacement: an infinite collaborative whiteboard for diagramming, sticky-note brainstorming, personal thinking, and live workshops. Open source under GPL-3.0-only, hosted at quincejam.com as a free-with-limits product, and self-hostable from one Docker image.
 
 Audience, in priority order:
 
@@ -18,9 +18,9 @@ Core uses in the first months: diagramming (flowcharts, architecture, sequence, 
 
 | Decision | Choice | Why |
 |---|---|---|
-| Canvas engine | Build our own scene graph, renderer, hit-testing and sync. Borrow small libraries (ink outlining, layout, CRDT). | Maximum learning; AGPL compatibility rules out source-available SDKs such as tldraw. |
+| Canvas engine | Build our own scene graph, renderer, hit-testing and sync. Borrow small libraries (ink outlining, layout, CRDT). | Maximum learning; GPL compatibility rules out source-available SDKs such as tldraw. |
 | Document model | CRDT. Loro (Rust core, movable tree, movable list, LWW map, rich text) behind a sync-engine seam; Yjs is the fallback. | Offline merge, end-to-end-encrypted rooms, peer-hosted rooms and git-like history are only possible without server-side ordering. The server still validates, limits and compacts. |
-| License | AGPL-3.0 | Deters wholesale resale by forcing resellers to publish changes. It does not prohibit resale; a trademark on the name is the complementary lever. Dependencies must be AGPL-compatible. |
+| License | GPL-3.0-only (SPDX), the text in `LICENSE`. Owner's decision of 2026-12-31; it replaces the AGPL-3.0 this row first named. | Whoever distributes the code or a changed version must publish the source under the same license. Unlike the AGPL, it asks nothing of someone who only runs a changed version as a hosted service. It does not prohibit resale; a trademark on the name is the complementary lever. Dependencies must be compatible with GPL-3.0. |
 | Deployment | Cloudflare Workers, Durable Objects, R2, Queues, Hyperdrive to Postgres. Workers Paid plan. | Owner's platform choice. |
 | Self-hosting | One codebase. Production bundles run unchanged inside Miniflare (Cloudflare's workerd plus binding simulators) in Docker, with Postgres and S3-compatible storage (MinIO) as required companions. | Byte-identical bundles, no second implementation of any binding. |
 | Monorepo | Turborepo 2.11 with experimental Cargo and Go workspaces, pnpm. | Owner's choice; TypeScript, Rust and Go are the languages. |

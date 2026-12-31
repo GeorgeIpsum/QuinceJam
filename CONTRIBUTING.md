@@ -174,6 +174,10 @@ Commits must be signed (GPG or SSH): `main` rejects unsigned commits, force push
 
 Changes arrive as pull requests against `main`, with every CI job (`verify`, `deps`, `workflows` and `secrets`) green before the merge. GitHub enforces the pull request and the four checks through the `main-pull-requests` ruleset; the repository admin can bypass it, and every bypass is logged. [docs/repository-settings.md](docs/repository-settings.md) lists every GitHub setting this guide relies on, which of them are in place, and the command that reads each one back. Workflows of pull requests from outside contributors wait for the maintainer's approval before they run. The pull request template lists what to check. Changes are reviewed against the specs and plans in [docs/superpowers/](docs/superpowers/).
 
+## License
+
+QuinceJam is licensed under the GNU General Public License, version 3 only (SPDX `GPL-3.0-only`); the text is in [LICENSE](LICENSE). Every `package.json` and the Cargo workspace declare it, and the conformance tests fail on a manifest that does not. A contribution is accepted under the same license, and a new dependency must be compatible with it.
+
 ## Security
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md), not in public issues or pull requests.

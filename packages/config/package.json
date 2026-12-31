@@ -1,6 +1,7 @@
 {
   "name": "@quincejam/config",
   "private": true,
+  "license": "GPL-3.0-only",
   "type": "module",
   "exports": {
     "./tsconfig.base.json": "./tsconfig.base.json",
