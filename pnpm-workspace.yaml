@@ -15,7 +15,7 @@ catalog:
   # cloudflare
   wrangler: 4.116.0
   miniflare: 4.20260730.0
-  workerd: 1.20260730.1
+  workerd: 1.20261223.1
   "@cloudflare/workers-types": 5.20260730.1
   "@cloudflare/vitest-pool-workers": 0.19.1
   # test
