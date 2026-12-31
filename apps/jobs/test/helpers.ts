@@ -1,0 +1,127 @@
+import { env } from "cloudflare:workers";
+import { getBlobs } from "@quincejam/adapters";
+import type { Db } from "@quincejam/db";
+import { makeBoard, makeUser, makeWorkspace, truncateAll } from "@quincejam/db/testing";
+import { createLogger } from "@quincejam/log";
+import type { WebhooksMessage } from "@quincejam/protocol/queue";
+import { sql } from "drizzle-orm";
+import { uuidv7 } from "uuidv7";
+import { type Mock, vi } from "vitest";
+import { createDeps, type DepsOverrides, type JobsDeps, type WebhooksProducer } from "../src/deps";
+
+/** The clock of every harness. In seconds: 1798200000. */
+export const NOW = new Date("2026-12-25T12:00:00.000Z");
+
+export interface Harness {
+  deps: JobsDeps;
+  db: Db;
+  /** Everything passed to `deps.webhooks.send` or `sendBatch`. */
+  sent: WebhooksMessage[];
+  /** Parsed log lines. */
+  lines: Record<string, unknown>[];
+  close(): Promise<void>;
+}
+
+let last: Harness | undefined;
+
+/**
+ * Closes the harness it returned last time (a test may call it again with overrides), then empties
+ * the database, `job_state` and the bucket and builds deps with a fixed clock, a recording
+ * producer, a recording logger, a `fetch` that rejects and a meter that flushes nothing. Seed
+ * after calling it, never before.
+ */
+export async function harness(overrides: DepsOverrides = {}): Promise<Harness> {
+  await last?.close();
+
+  const reqId = uuidv7();
+  const sent: WebhooksMessage[] = [];
+  const lines: Record<string, unknown>[] = [];
+  const webhooks: WebhooksProducer = {
+    async send(message) {
+      sent.push(message);
+    },
+    async sendBatch(messages) {
+      for (const { body } of messages) sent.push(body);
+    },
+  };
+  const { deps, close } = createDeps(env, {
+    reqId,
+    now: () => NOW,
+    webhooks,
+    log: createLogger({ svc: "jobs", reqId }, { sink: (line) => lines.push(JSON.parse(line)) }),
+    fetch: async () => {
+      throw new Error("unexpected fetch");
+    },
+    meter: () => ({ flush: async () => ({ flushed: 0 }) }),
+    ...overrides,
+  });
+
+  let closed: Promise<void> | undefined;
+  const created: Harness = {
+    deps,
+    db: deps.db,
+    sent,
+    lines,
+    close() {
+      closed ??= close();
+      return closed;
+    },
+  };
+  last = created;
+
+  await truncateAll(deps.db);
+  await deps.db.execute(sql`DELETE FROM job_state`);
+  await emptyBucket();
+  return created;
+}
+
+/** Through the binding's own driver: `overrides.blobs` may be a stand-in that lists nothing. */
+async function emptyBucket(): Promise<void> {
+  const blobs = getBlobs(env);
+  for (;;) {
+    const { objects } = await blobs.list({ prefix: "" });
+    if (objects.length === 0) return;
+    await blobs.delete(objects.map(({ key }) => key));
+  }
+}
+
+export function fakeMessage<T>(
+  body: T,
+  opts: { id?: string; attempts?: number } = {},
+): Message<T> & { ack: Mock<() => void>; retry: Mock<(o?: QueueRetryOptions) => void> } {
+  return {
+    id: opts.id ?? uuidv7(),
+    timestamp: NOW,
+    body,
+    attempts: opts.attempts ?? 1,
+    ack: vi.fn<() => void>(),
+    retry: vi.fn<(o?: QueueRetryOptions) => void>(),
+  };
+}
+
+/** One user who owns one workspace with one board. */
+export async function seedWorkspace(
+  db: Db,
+): Promise<{ userId: string; workspaceId: string; boardId: string }> {
+  const { id: userId } = await makeUser(db);
+  const { id: workspaceId } = await makeWorkspace(db, { ownerId: userId });
+  const { id: boardId } = await makeBoard(db, { workspaceId, createdBy: userId });
+  return { userId, workspaceId, boardId };
+}
+
+export async function readBlobText(deps: JobsDeps, key: string): Promise<string | null> {
+  const object = await deps.blobs.get(key);
+  return object ? object.text() : null;
+}
+
+/** Every key under the prefix, sorted; follows the cursor. */
+export async function listKeys(deps: JobsDeps, prefix: string): Promise<string[]> {
+  const keys: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await deps.blobs.list({ prefix, cursor });
+    for (const { key } of page.objects) keys.push(key);
+    cursor = page.cursor ?? undefined;
+  } while (cursor);
+  return keys.sort();
+}

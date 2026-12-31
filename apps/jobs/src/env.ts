@@ -1,4 +1,5 @@
 import type { CommonVars } from "@quincejam/log";
+import type { WebhooksMessage } from "@quincejam/protocol/queue";
 
 export interface JobsEnv extends CommonVars {
   HYPERDRIVE: Hyperdrive; // points at the nocache config (D8)
@@ -6,7 +7,7 @@ export interface JobsEnv extends CommonVars {
   AI?: Ai | Fetcher;
   BOARD_ROOM: DurableObjectNamespace; // script_name qj-rt
   WORKSPACE_METER: DurableObjectNamespace; // script_name qj-rt
-  WEBHOOKS: Queue<unknown>; // producer, for fan-out (D10)
+  WEBHOOKS: Queue<WebhooksMessage>; // producer, for fan-out (D10)
   BLOB_DRIVER?: "r2" | "s3" | "memory";
   QJ_AI_DRIVER?: "workers-ai" | "ai-shim" | "none";
   S3_ENDPOINT?: string;
