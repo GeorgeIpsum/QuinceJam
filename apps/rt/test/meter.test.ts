@@ -166,6 +166,32 @@ it("overrides apply after invalidate(), per workspace and per user", async () =>
   expect((await limitOf(uuidv7())).limit).toBe(50);
 });
 
+it("a user override of api.requests_per_day changes the limit, not the workspace's counter", async () => {
+  const { db, owner, ws, meter } = await seed();
+  await db.insert(entitlementOverrides).values({
+    id: uuidv7(),
+    scopeType: "user",
+    scopeId: owner.id,
+    featureKey: "api.requests_per_day",
+    value: { kind: "limit", value: 1 },
+    reason: "test",
+    createdBy: owner.id,
+  });
+  const request = { workspaceId: ws.id, feature: "api.requests_per_day" as const, delta: 1 };
+  expect(await meter.check({ ...request, userId: owner.id })).toEqual({
+    ok: true,
+    used: 1,
+    limit: 1,
+  });
+  // Another member's request counts on the same counter, against that member's limit.
+  expect(await meter.check(request)).toEqual({ ok: true, used: 2, limit: 10_000 });
+  expect(await meter.check({ ...request, userId: owner.id })).toEqual({
+    ok: false,
+    used: 2,
+    limit: 1,
+  });
+});
+
 it("the 60 s alarm writes absolute values to usage_counters and clears itself when clean", async () => {
   const { db, ws, meter, boards } = await seed();
   const before = await clockOf(meterDo(ws.id));
