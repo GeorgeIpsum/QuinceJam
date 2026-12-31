@@ -7,7 +7,7 @@ packages:
 catalog:
   # toolchain
   turbo: 2.11.17
-  typescript: 5.9.3
+  typescript: 7.1.2
   "@biomejs/biome": 2.6.12
   lefthook: 2.3.3
   tsx: 4.23.16
