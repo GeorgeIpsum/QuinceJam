@@ -603,27 +603,40 @@ export class BoardRoom extends DurableObject<RtEnv> implements BoardRoomRpc {
     if (revokedBefore !== null && iat <= revokedBefore) throw new QjError("REVOKED");
   }
 
-  /** Records sockets closed by a revocation. A call that closed none leaves no trace. */
+  /**
+   * Records sockets closed by a revocation. A call that closed none leaves no trace. A failed send
+   * is logged and not thrown: the sockets are closed by then, and a caller that retried a rejected
+   * call would close none and so record nothing either.
+   */
   private async auditRevoke(
     closed: { uid: string; closed: number } | { all: true; closed: number },
     meta?: RpcMeta,
   ): Promise<void> {
     const { boardId, workspaceId } = this.store.meta();
     if (closed.closed === 0 || boardId === null || workspaceId === null) return;
-    await this.events.send(
-      makeMessage<AuditMessage>({
-        type: "audit.record",
-        workspaceId,
-        actorType: "system",
-        actorId: "qj-rt",
-        action: "board.revoke",
-        targetType: "board",
-        targetId: boardId,
-        meta: closed,
-        createdAt: Date.now(),
-        ...(meta?.reqId === undefined ? {} : { reqId: meta.reqId }),
-      }),
-    );
+    try {
+      await this.events.send(
+        makeMessage<AuditMessage>({
+          type: "audit.record",
+          workspaceId,
+          actorType: "system",
+          actorId: "qj-rt",
+          action: "board.revoke",
+          targetType: "board",
+          targetId: boardId,
+          meta: closed,
+          createdAt: Date.now(),
+          ...(meta?.reqId === undefined ? {} : { reqId: meta.reqId }),
+        }),
+      );
+    } catch (err) {
+      this.log.error("board.revoke audit not sent", {
+        err,
+        bid: boardId,
+        reqId: meta?.reqId,
+        closed: closed.closed,
+      });
+    }
   }
 
   /** Throws when the board has no free editor slot; sockets about to be replaced hold none. */

@@ -219,6 +219,34 @@ it("revokeAll on a room that was never opened closes nothing and keeps older tic
     workspaceId: null,
     engineLoaded: false,
   });
+  // A board archived before anyone opened it: a later ticket opens the room and names it.
+  const floor = (await revokedBefore(id)) ?? 0;
+  expect(await entries(id, await ticketAt(id, floor + 1))).toEqual([
+    [101, null],
+    [200, null],
+    [202, null],
+  ]);
+  expect(await rpc.stats()).toMatchObject({ boardId: id, engineLoaded: true });
+  expect((await rpc.stats()).workspaceId).not.toBeNull();
+});
+
+it("revoke and revokeAll report the sockets they closed when the audit message cannot be sent", async () => {
+  const id = uuidv7();
+  const uid = uuidv7();
+  const [a, b] = [await open(id, { sub: uid }), await open(id)];
+  let attempts = 0;
+  await runInDurableObject(boardDo(id), (instance) => {
+    vi.spyOn(instance.events, "send").mockImplementation(async () => {
+      attempts += 1;
+      throw new Error("queue down");
+    });
+  });
+  const rpc = boardRoomStub(env.BOARD_ROOM, id);
+  expect(await rpc.revoke(uid)).toEqual({ closed: 1 });
+  expect((await a.waitClosed()).code).toBe(4401);
+  expect(await rpc.revokeAll()).toEqual({ closed: 1 });
+  expect((await b.waitClosed()).code).toBe(4401);
+  expect(attempts).toBe(2);
 });
 
 it("refuses a socket whose upgrade was waiting for the document when revokeAll ran", async () => {
