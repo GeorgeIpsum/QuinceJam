@@ -10,12 +10,15 @@ type Tier = "free" | "pro";
 
 const TIER_TTL_MS = 300_000;
 
-/** `api.rpm_tier` by workspace id, per isolate. */
-const tiers = new Map<string, { tier: Tier; expiresAt: number }>();
+/**
+ * `api.rpm_tier` by workspace id, then by user id, per isolate. A user's overrides can change the
+ * tier, so no caller gets the tier of another. A caller without a user has the key "".
+ */
+const tiers = new Map<string, Map<string, { tier: Tier; expiresAt: number }>>();
 
 /**
- * "auth" limits by IP. "api" limits by API key, user or IP with the budget of the workspace's plan,
- * and counts the daily quota of API keys. It also works on routes that run before `principal()`.
+ * "auth" limits by IP. "api" limits by API key, user or IP with the budget of the caller's
+ * `api.rpm_tier`, and counts the daily quota of API keys against the limit of the key's owner. It also works on routes that run before `principal()`.
  */
 export function rateLimit(tier: "auth" | "api"): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
@@ -31,7 +34,7 @@ export function rateLimit(tier: "auth" | "api"): MiddlewareHandler<AppEnv> {
   };
 }
 
-/** Drops the cached tier of one workspace, in this isolate only. */
+/** Drops the cached tiers of every caller of one workspace, in this isolate only. */
 export function forgetTier(workspaceId: string): void {
   tiers.delete(workspaceId);
 }
@@ -67,15 +70,25 @@ function callerKey(c: Context<AppEnv>, principal: Principal | null): string {
 async function tierOf(c: Context<AppEnv>, principal: Principal | null): Promise<Tier> {
   const workspaceId = principal?.workspaceId;
   if (!workspaceId) return "free";
-  const cached = tiers.get(workspaceId);
-  if (cached && cached.expiresAt > Date.now()) return cached.tier;
+  const userKey = principal.userId ?? "";
+  // Taken before the call: an answer that arrives after `forgetTier` lands in a map nobody reads.
+  let ofWorkspace = tiers.get(workspaceId);
+  if (!ofWorkspace) {
+    ofWorkspace = new Map();
+    tiers.set(workspaceId, ofWorkspace);
+  }
+  const now = Date.now();
+  const cached = ofWorkspace.get(userKey);
+  if (cached && cached.expiresAt > now) return cached.tier;
+  // One entry per caller would otherwise stay for the life of the isolate.
+  for (const [key, entry] of ofWorkspace) if (entry.expiresAt <= now) ofWorkspace.delete(key);
 
   const entitlements = await workspaceMeterStub(c.env.WORKSPACE_METER, workspaceId).getEntitlements(
     { workspaceId, userId: principal.userId ?? undefined },
     { reqId: c.var.reqId },
   );
   const tier = entitlements["api.rpm_tier"].value === "pro" ? "pro" : "free";
-  tiers.set(workspaceId, { tier, expiresAt: Date.now() + TIER_TTL_MS });
+  ofWorkspace.set(userKey, { tier, expiresAt: Date.now() + TIER_TTL_MS });
   return tier;
 }
 
@@ -84,7 +97,7 @@ async function countDailyRequest(c: Context<AppEnv>, principal: Principal): Prom
   if (!workspaceId) return;
   const feature = "api.requests_per_day";
   const { ok, used, limit } = await workspaceMeterStub(c.env.WORKSPACE_METER, workspaceId).check(
-    { workspaceId, feature, delta: 1 },
+    { workspaceId, feature, delta: 1, userId: principal.userId ?? undefined },
     { reqId: c.var.reqId },
   );
   // A refusal always has a limit; `null` means unlimited.
