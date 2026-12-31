@@ -32,6 +32,7 @@ it("starts empty, records identity, appends update rows with explicit seq", () =
       sizeBytes: 0,
       flushedVv: null,
       snapshotAt: null,
+      revokedBefore: null,
     });
     expect(s.load()).toEqual({ snapshot: null, updates: [] });
     const [b, w] = [uuidv7(), uuidv7()];

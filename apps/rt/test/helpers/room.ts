@@ -1,7 +1,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { mintTestTicket } from "@quincejam/auth/testing";
-import type { MintTicketInput } from "@quincejam/auth/ticket";
+import { mintTestTicket, TEST_TICKET_SECRET } from "@quincejam/auth/testing";
+import { type MintTicketInput, mintTicket } from "@quincejam/auth/ticket";
 import { uuidv7 } from "uuidv7";
 import { expect } from "vitest";
 import type { BoardRoom } from "../../src/board/room";
@@ -53,6 +53,25 @@ export function claims(bid: string, who: Who = {}): MintTicketInput {
 
 export function ticket(bid: string, who?: Who, secret?: string): Promise<string> {
   return mintTestTicket(claims(bid, who), secret);
+}
+
+/** A ticket issued at `iat`, in epoch seconds, whatever the clock says. */
+export async function ticketAt(bid: string, iat: number, who?: Who): Promise<string> {
+  const minted = await mintTicket(
+    claims(bid, who),
+    { TICKET_SECRET: TEST_TICKET_SECRET },
+    { now: iat },
+  );
+  return minted.ticket;
+}
+
+/** The time up to which the room refuses tickets, in epoch seconds; null when it refuses none. */
+export async function revokedBefore(boardId: string): Promise<number | null> {
+  const [row] = await sqlAll<{ v: number }>(
+    boardDo(boardId),
+    "SELECT v FROM meta WHERE k = 'revoked_before'",
+  );
+  return row?.v ?? null;
 }
 
 /** Sends a WebSocket upgrade straight to the object, without the Worker in front of it. */

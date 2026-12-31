@@ -20,6 +20,7 @@ A refused upgrade is a plain HTTP response with the standard error body:
 |---|---|---|
 | 400 | `ROOM_MODE_UNSUPPORTED` | The room does not accept the ticket's `mode`. |
 | 401 | `TICKET_INVALID`, `TICKET_EXPIRED` | The ticket is missing, bad, expired or for another id. |
+| 401 | `REVOKED` | Board only: the ticket was issued no later than the second in which the board last closed all its sockets (section 7). Get a new ticket. |
 | 409 | `CONFLICT` | The `cid` is connected under another user. |
 | 409 | `ROOM_HOST_TAKEN`, `ROOM_NOT_OPEN` | Signaling only, see section 9. |
 | 426 | `BAD_REQUEST` | The request has no `Upgrade: websocket` header. |
@@ -116,16 +117,22 @@ Fatal codes:
 
 | Code | When | Close code that follows |
 |---|---|---|
-| `REVOKED` | The user's access to the board was revoked. | 4401 |
+| `REVOKED` | The socket's ticket no longer stands: the user's access was lowered or removed, or the board was deleted, archived or hidden from its workspace. The user may still have access, possibly in a lower role: ask for a new ticket. | 4401 |
 | `INTERNAL` | The server failed while it handled a frame of this socket. | 1011 |
 
 Every other close comes without an `ERROR` frame.
+
+`REVOKED` is not final. When a board is deleted, archived or stops being visible to its workspace, the server closes every socket of the board, also those of users whose access did not change, and refuses every ticket issued up to and including that second. A client MUST then:
+
+1. Wait at least one second after the close. A ticket issued in the same second as the close is refused with HTTP 401 `REVOKED`; a browser reports that only as a failed connection.
+2. Ask the api for a new ticket. A refusal there (`NOT_FOUND`, `FORBIDDEN`) is final: the access is gone. Otherwise the new ticket carries the role the user has now, which may be lower (`viewer` on an archived board).
+3. Connect with the new ticket, and treat a failed upgrade like step 1: wait, get another ticket, try again, with a growing delay.
 
 Close codes:
 
 | Close code | Meaning |
 |---|---|
-| 4401 | Access was revoked or the socket is no longer authorized. |
+| 4401 | Access was revoked or the socket is no longer authorized. After `REVOKED`, see section 7 for how to reconnect. |
 | 4410 | The Signaling room is closed: its host left, or the server closed the room. |
 | 1008 | Too many frames per second. |
 | 1009 | A frame was too large. |
@@ -161,7 +168,7 @@ A Signaling room passes connection setup between peers and stores nothing. Its t
 | Status | Code | When |
 |---|---|---|
 | 400 | `BAD_UPDATE` | The engine cannot import the bytes. |
-| 401 | `TICKET_INVALID`, `TICKET_EXPIRED` | As for an upgrade. |
+| 401 | `TICKET_INVALID`, `TICKET_EXPIRED`, `REVOKED` | As for an upgrade. |
 | 403 | `READ_ONLY` | The role may not edit. The body is not read. |
 | 409 | `CONFLICT` | The update depends on changes the server does not have. Nothing of it is applied, relayed or stored. |
 | 413 | `PAYLOAD_TOO_LARGE` | The body is larger than one frame. A body sent without `Content-Length` is read up to that size and no further. |
