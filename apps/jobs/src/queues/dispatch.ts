@@ -1,4 +1,7 @@
 import { QUEUE_NAMES } from "@quincejam/protocol/constants";
+import { createDeps, type DepsOverrides } from "../deps";
+import type { JobsEnv } from "../env";
+import { consumeEvents } from "./events";
 
 export type BaseQueue = "qj-events" | "qj-webhooks" | "qj-dlq";
 
@@ -16,4 +19,29 @@ function isBaseQueue(name: string): name is BaseQueue {
 export function baseQueueName(name: string): BaseQueue | null {
   const base = name.endsWith(STAGING_SUFFIX) ? name.slice(0, -STAGING_SUFFIX.length) : name;
   return isBaseQueue(base) ? base : null;
+}
+
+/**
+ * One database client per batch, closed through `ctx.waitUntil`. A queue without a consumer here
+ * is retried whole, so its messages are kept until one exists.
+ */
+export async function handleQueue(
+  batch: MessageBatch<unknown>,
+  env: JobsEnv,
+  ctx: ExecutionContext,
+  overrides?: DepsOverrides,
+): Promise<void> {
+  const { deps, close } = createDeps(env, overrides);
+  try {
+    switch (baseQueueName(batch.queue)) {
+      case "qj-events":
+        await consumeEvents(deps, batch);
+        return;
+      default:
+        deps.log.error("queue.unknown", { queue: batch.queue, size: batch.messages.length });
+        batch.retryAll();
+    }
+  } finally {
+    ctx.waitUntil(close());
+  }
 }

@@ -1,13 +1,15 @@
 import { env } from "cloudflare:workers";
 import { getBlobs } from "@quincejam/adapters";
 import type { Db } from "@quincejam/db";
+import { blobKeys } from "@quincejam/db/keys";
 import { makeBoard, makeUser, makeWorkspace, truncateAll } from "@quincejam/db/testing";
 import { createLogger } from "@quincejam/log";
-import type { WebhooksMessage } from "@quincejam/protocol/queue";
+import { makeMessage, type WebhooksMessage } from "@quincejam/protocol/queue";
 import { sql } from "drizzle-orm";
 import { uuidv7 } from "uuidv7";
 import { type Mock, vi } from "vitest";
 import { createDeps, type DepsOverrides, type JobsDeps, type WebhooksProducer } from "../src/deps";
+import type { EventOf } from "../src/queues/event-handlers";
 
 /** The clock of every harness. In seconds: 1798200000. */
 export const NOW = new Date("2026-12-25T12:00:00.000Z");
@@ -125,3 +127,16 @@ export async function listKeys(deps: JobsDeps, prefix: string): Promise<string[]
   } while (cursor);
   return keys.sort();
 }
+
+/** A `board.snapshotted` message as the room sends it. `editedAt` is 2026-12-25T10:00:00.000Z. */
+export const snap = (boardId: string, workspaceId: string, seq: number, sizeBytes = 4096) =>
+  makeMessage<EventOf<"board.snapshotted">>({
+    type: "board.snapshotted",
+    boardId,
+    workspaceId,
+    key: blobKeys.boardSnapshot(boardId, seq),
+    seq,
+    sizeBytes,
+    frontiers: [{ peer: "1", counter: seq }],
+    editedAt: 1798192800000,
+  });

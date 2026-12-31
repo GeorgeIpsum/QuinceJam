@@ -1,6 +1,7 @@
 import { createLogger, healthz, type Logger, requestId, withSentry } from "@quincejam/log";
 import { Hono } from "hono";
 import type { JobsEnv } from "./env";
+import { handleQueue } from "./queues/dispatch";
 
 const app = new Hono<{ Bindings: JobsEnv; Variables: { reqId: string; log: Logger } }>();
 
@@ -12,10 +13,7 @@ const log = createLogger({ svc: "jobs" });
 
 export default withSentry<JobsEnv, ExportedHandler<JobsEnv>>({
   fetch: app.fetch,
-  queue(batch) {
-    log.warn("jobs.queue.unhandled", { queue: batch.queue, size: batch.messages.length });
-    batch.retryAll();
-  },
+  queue: (batch, env, ctx) => handleQueue(batch, env, ctx),
   scheduled(controller) {
     log.warn("jobs.cron.unhandled", { cron: controller.cron });
   },
