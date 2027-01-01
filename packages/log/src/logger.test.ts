@@ -66,6 +66,38 @@ describe("createLogger", () => {
     expect(lines[1]?.err).toEqual({ message: "plain" });
   });
 
+  it("keeps the bound values of a failed query out of the line and says why it failed", () => {
+    const { log, lines } = capture();
+    const cause = Object.assign(
+      new Error('duplicate key value violates unique constraint "audit_events_pkey"'),
+      { code: "23505", detail: "Key (id)=(0193-secret) already exists." },
+    );
+    // The shape of Drizzle's query error: the statement, then every bound value.
+    const query = 'Failed query: insert into "audit_events" ("ip", "meta") values ($1, $$2)';
+    log.error("queue.message", {
+      err: new Error(`${query}\nparams: 203.0.113.7,{"k":"v"}`, { cause }),
+    });
+    expect(JSON.stringify(lines[0])).not.toContain("203.0.113.7");
+    expect(JSON.stringify(lines[0])).not.toContain("0193-secret");
+    expect(lines[0]?.err).toEqual({
+      name: "Error",
+      message: query,
+      stack: expect.stringMatching(/^Error: Failed query: .*\(\$1, \$\$2\)\n\s+at /),
+      cause: {
+        name: "Error",
+        message: 'duplicate key value violates unique constraint "audit_events_pkey"',
+        code: "23505",
+      },
+    });
+
+    // Any other error keeps its text, and a cause that is not an Error is named as it is.
+    log.error("failed", { err: new Error("bad\nparams: kept", { cause: "socket closed" }) });
+    expect(lines[1]?.err).toMatchObject({
+      message: "bad\nparams: kept",
+      cause: { message: "socket closed" },
+    });
+  });
+
   it("never throws on fields JSON cannot encode", () => {
     const { log, lines } = capture();
     const loop: Record<string, unknown> = {};

@@ -209,12 +209,33 @@ importers:
 
   apps/jobs:
     dependencies:
+      '@quincejam/adapters':
+        specifier: workspace:*
+        version: link:../../packages/adapters
+      '@quincejam/db':
+        specifier: workspace:*
+        version: link:../../packages/db
+      '@quincejam/entitlements':
+        specifier: workspace:*
+        version: link:../../packages/entitlements
       '@quincejam/log':
         specifier: workspace:*
         version: link:../../packages/log
+      '@quincejam/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      drizzle-orm:
+        specifier: 'catalog:'
+        version: 0.45.4(@cloudflare/workers-types@5.20260730.1)(kysely@0.29.10)(postgres@3.4.11)
       hono:
         specifier: 'catalog:'
         version: 4.13.28
+      uuidv7:
+        specifier: 'catalog:'
+        version: 1.2.1
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
     devDependencies:
       '@cloudflare/vitest-pool-workers':
         specifier: 'catalog:'
@@ -225,6 +246,9 @@ importers:
       '@quincejam/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
       typescript:
         specifier: 'catalog:'
         version: 5.9.3
