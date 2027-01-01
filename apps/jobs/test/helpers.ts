@@ -27,6 +27,8 @@ export interface Harness {
   sent: WebhooksMessage[];
   /** Parsed log lines. */
   lines: Record<string, unknown>[];
+  /** URLs the default `fetch` was called with. `close()` rejects unless it is empty. */
+  fetched: string[];
   close(): Promise<void>;
 }
 
@@ -37,6 +39,10 @@ let last: Harness | undefined;
  * the database, `job_state` and the bucket and builds deps with a fixed clock, a recording
  * producer, a recording logger, a `fetch` that rejects and a meter that flushes nothing. Seed
  * after calling it, never before.
+ *
+ * The code under test turns a rejected `fetch` into an ordinary failed attempt, so the default
+ * also records its calls and `close()` rejects when there were any: a test that means to make a
+ * request passes its own `fetch`.
  */
 export async function harness(overrides: DepsOverrides = {}): Promise<Harness> {
   await last?.close();
@@ -44,6 +50,7 @@ export async function harness(overrides: DepsOverrides = {}): Promise<Harness> {
   const reqId = uuidv7();
   const sent: WebhooksMessage[] = [];
   const lines: Record<string, unknown>[] = [];
+  const fetched: string[] = [];
   const webhooks: WebhooksProducer = {
     async send(message) {
       sent.push(message);
@@ -57,7 +64,8 @@ export async function harness(overrides: DepsOverrides = {}): Promise<Harness> {
     now: () => NOW,
     webhooks,
     log: createLogger({ svc: "jobs", reqId }, { sink: (line) => lines.push(JSON.parse(line)) }),
-    fetch: async () => {
+    fetch: async (input) => {
+      fetched.push(input);
       throw new Error("unexpected fetch");
     },
     meter: () => ({ flush: async () => ({ flushed: 0 }) }),
@@ -70,8 +78,11 @@ export async function harness(overrides: DepsOverrides = {}): Promise<Harness> {
     db: deps.db,
     sent,
     lines,
+    fetched,
     close() {
-      closed ??= close();
+      closed ??= close().then(() => {
+        if (fetched.length > 0) throw new Error(`unexpected fetch: ${fetched.join(", ")}`);
+      });
       return closed;
     },
   };
@@ -115,6 +126,12 @@ export async function seedWorkspace(
   const { id: workspaceId } = await makeWorkspace(db, { ownerId: userId });
   const { id: boardId } = await makeBoard(db, { workspaceId, createdBy: userId });
   return { userId, workspaceId, boardId };
+}
+
+/** SHA-256 of the text as hex: what `webhooks.secret_hash` holds for a plain secret. */
+export async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export async function readBlobText(deps: JobsDeps, key: string): Promise<string | null> {

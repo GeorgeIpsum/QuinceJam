@@ -1,10 +1,10 @@
 import { env } from "cloudflare:workers";
 import { createDb, recordUsage, usageEvents, workspace } from "@quincejam/db";
 import { eq, sql } from "drizzle-orm";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { appendUsageLedger, rollupUsage } from "../../src/crons/usage-rollup";
 import { getJobState } from "../../src/job-state";
-import { type Harness, harness, listKeys, readBlobText, seedWorkspace } from "../helpers";
+import { type Harness, harness, listKeys, only, readBlobText, seedWorkspace } from "../helpers";
 
 let h: Harness;
 beforeEach(async () => {
@@ -110,29 +110,40 @@ it("repairs a run that wrote the ledger but never advanced the watermark", async
 it("does not skip an event that commits after a higher id", async () => {
   const { workspaceId } = await seedWorkspace(h.db);
   const other = createDb(env, "nocache");
+  let inserted!: () => void;
+  let release!: () => void;
+  const insertedP = new Promise<void>((r) => {
+    inserted = r;
+  });
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const slow = other.db.transaction(async (tx) => {
+    await recordUsage(tx, {
+      workspaceId,
+      featureKey: "board.session",
+      qty: 1,
+      idempotencyKey: "slow",
+    });
+    inserted();
+    await gate; // lower id, still uncommitted
+  });
+  let run: ReturnType<typeof rollupUsage> | undefined;
   try {
-    let inserted!: () => void;
-    let release!: () => void;
-    const insertedP = new Promise<void>((r) => {
-      inserted = r;
-    });
-    const gate = new Promise<void>((r) => {
-      release = r;
-    });
-    const slow = other.db.transaction(async (tx) => {
-      await recordUsage(tx, {
-        workspaceId,
-        featureKey: "board.session",
-        qty: 1,
-        idempotencyKey: "slow",
-      });
-      inserted();
-      await gate; // lower id, still uncommitted
-    });
-    await insertedP;
+    // A failed insert ends the race with its own error instead of a timeout.
+    await Promise.race([insertedP, slow]);
     await use(workspaceId, "fast", 2, "2026-12-25T11:00:00.000Z"); // higher id, committed
-    const run = rollupUsage(h.deps); // must wait for the open insert
-    await new Promise((r) => setTimeout(r, 200));
+    run = rollupUsage(h.deps); // must wait for the open insert
+    // The wait itself is observed: the rollup's SHARE request queued behind the open insert.
+    await vi.waitFor(
+      async () => {
+        const [row] = await h.db.execute<{ n: number }>(sql`
+          select count(*)::int as n from pg_locks
+           where relation = 'usage_events'::regclass and mode = 'ShareLock' and not granted`);
+        expect(row?.n).toBe(1);
+      },
+      { timeout: 4_000, interval: 20 },
+    );
     release();
     await slow;
     expect((await run).events).toBe(2);
@@ -142,8 +153,31 @@ it("does not skip an event that commits after a higher id", async () => {
       qty: 3,
     });
   } finally {
+    release();
+    await slow.catch(() => undefined);
+    await run?.catch(() => undefined);
     await other.close();
   }
+});
+
+it("a ledger line carries user_id, board_id and meta when the event has them", async () => {
+  const { workspaceId, userId, boardId } = await seedWorkspace(h.db);
+  await recordUsage(h.db, {
+    workspaceId,
+    userId,
+    boardId,
+    featureKey: "board.session",
+    qty: 1,
+    idempotencyKey: "full",
+    occurredAt: new Date("2026-12-01T00:00:00.000Z"),
+    meta: { source: "ticket" },
+  });
+  await rollupUsage(h.deps);
+  expect(only(await ledger(workspaceId, "2026-12"))).toMatchObject({
+    user_id: userId,
+    board_id: boardId,
+    meta: { source: "ticket" },
+  });
 });
 
 it("keeps rolling up when an event names a workspace that was deleted", async () => {

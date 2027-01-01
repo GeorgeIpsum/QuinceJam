@@ -1,6 +1,6 @@
 import { makeMessage, type WebhooksMessage } from "@quincejam/protocol/queue";
 import {
-  verifyWebhookSignature,
+  signWebhook,
   WEBHOOK_DISABLE_AFTER_FAILURES,
   WEBHOOK_MAX_ATTEMPTS,
 } from "@quincejam/protocol/webhooks";
@@ -9,13 +9,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { consumeWebhooks } from "../../src/queues/webhooks";
 import { webhookRetryDelaySeconds } from "../../src/webhooks/backoff";
 import { deliverWebhook, WEBHOOK_TIMEOUT_MS } from "../../src/webhooks/deliver";
-import { delivery, fakeMessage, type Harness, harness, hook, only, seedDelivery } from "../helpers";
+import {
+  delivery,
+  fakeMessage,
+  type Harness,
+  harness,
+  hook,
+  only,
+  seedDelivery,
+  sha256Hex,
+} from "../helpers";
 
 let h: Harness;
 beforeEach(async () => {
   h = await harness();
 });
-afterEach(() => h.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  return h.close();
+});
 
 const answers = (status: number) =>
   vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status }));
@@ -51,8 +63,9 @@ it("pending -> ok: signed POST, response code stored, failure_count reset", asyn
   const signature = headers.get("X-QJ-Signature") ?? "";
   expect(signature).toMatch(/^t=1798200000,v1=[0-9a-f]{64}$/);
   expect(JSON.parse(init.body as string).id).toBe(d.id);
-  expect(await verifyWebhookSignature(d.secret, signature, init.body as string, 315_360_000)).toBe(
-    true,
+  // Recomputed for the harness clock, not verified against the real one.
+  expect(signature).toBe(
+    await signWebhook(await sha256Hex(d.secret), 1798200000, init.body as string),
   );
   expect(await delivery(d.id)).toMatchObject({
     status: "ok",
@@ -146,8 +159,9 @@ it.each([[302], [404]])("treats HTTP %i as a failed attempt", async (code) => {
 
 it("treats a timeout or socket error as a failed attempt with no response code", async () => {
   h = await harness({
+    // Runtimes put the address in the text of a socket error.
     fetch: vi.fn(async () => {
-      throw new DOMException("timed out", "TimeoutError");
+      throw new TypeError("fetch failed: https://hooks.example.test/in");
     }),
   });
   const d = await seedDelivery();
@@ -158,6 +172,18 @@ it("treats a timeout or socket error as a failed attempt with no response code",
     retryAfterSeconds: 30,
   });
   expect((await delivery(d.id)).responseCode).toBeNull();
+  expect(only(deliveryLines())).toMatchObject({ status: "failed", reason: "fetch_error" });
+  expect(JSON.stringify(h.lines)).not.toContain("hooks.example.test");
+});
+
+it("cuts the request at 10 s", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  const fetch = answers(204);
+  h = await harness({ fetch });
+  const d = await seedDelivery();
+  await deliverWebhook(h.deps, d.id);
+  expect(timeout).toHaveBeenCalledExactlyOnceWith(10_000);
+  expect(only(fetch.mock.calls)[1].signal).toBe(timeout.mock.results[0]?.value);
 });
 
 it("makes no request to a URL with credentials and counts a failed attempt", async () => {
@@ -177,12 +203,20 @@ it("makes no request to a URL with credentials and counts a failed attempt", asy
 });
 
 it("skips final and missing deliveries", async () => {
-  h = await harness({ fetch: answers(200) });
+  const fetch = answers(500);
+  h = await harness({ fetch });
   const done = await seedDelivery({}, { status: "ok", attempts: 1 });
   expect(await deliverWebhook(h.deps, done.id)).toEqual({
     status: "skipped",
     reason: "already_final",
   });
+  const dead = await seedDelivery({}, { status: "dead", attempts: 8 });
+  expect(await deliverWebhook(h.deps, dead.id)).toEqual({
+    status: "skipped",
+    reason: "already_final",
+  });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(await hook(dead.hookId)).toMatchObject({ failureCount: 0, active: true });
   expect(await deliverWebhook(h.deps, uuidv7())).toEqual({
     status: "skipped",
     reason: "not_found",
@@ -210,4 +244,32 @@ it("the consumer retries a failed delivery with its backoff and acks every other
   expect(m1.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
   expect(m2.ack).toHaveBeenCalledOnce();
   expect(m3.ack).toHaveBeenCalledOnce();
+});
+
+it("a receiver that hangs does not hold up the rest of the batch", async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fetch = vi.fn(async (url: string, _init: RequestInit) => {
+    if (url.includes("slow")) await gate;
+    return new Response(null, { status: 204 });
+  });
+  h = await harness({ fetch });
+  const slow = await seedDelivery({ url: "https://slow.example.test/in" });
+  const fast = await seedDelivery();
+  const mSlow = fakeMessage(
+    makeMessage<WebhooksMessage>({ type: "webhook.deliver", deliveryId: slow.id }),
+  );
+  const mFast = fakeMessage(
+    makeMessage<WebhooksMessage>({ type: "webhook.deliver", deliveryId: fast.id }),
+  );
+  const done = consumeWebhooks(h.deps, { queue: "qj-webhooks", messages: [mSlow, mFast] });
+  try {
+    await vi.waitFor(() => expect(mFast.ack).toHaveBeenCalledOnce(), { timeout: 5_000 });
+    expect(mSlow.ack).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+  expect(await done).toEqual({ ack: 2, retry: 0, dead: 0 });
 });

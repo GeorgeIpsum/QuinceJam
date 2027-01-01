@@ -93,9 +93,7 @@ it("board.snapshotted updates the board idempotently and its webhook delivery wa
   const lastRequest = requests.at(-1);
   if (!lastRequest) throw new Error("the receiver saw no request");
   const signature = new Headers(lastRequest.headers).get("X-QJ-Signature") ?? "";
-  expect(
-    await verifyWebhookSignature(secret, signature, lastRequest.body as string, 315_360_000),
-  ).toBe(true);
+  expect(await verifyWebhookSignature(secret, signature, lastRequest.body as string)).toBe(true);
 
   // 4. a second delivery that never succeeds: failed x7, then dead, and the webhook is disabled
   status = 500;
