@@ -4,7 +4,9 @@ import {
   waitOnExecutionContext,
 } from "cloudflare:test";
 import { env } from "cloudflare:workers";
+import { getBlobs } from "@quincejam/adapters";
 import { recordAudit, recordUsage } from "@quincejam/db";
+import { createLogger } from "@quincejam/log";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import {
   CRON_FIVE_MINUTE,
@@ -20,6 +22,7 @@ import {
   METER_SWEEP_WINDOW_MINUTES,
   sweepMeters,
 } from "../../src/crons/meter-sweep";
+import type { DepsOverrides } from "../../src/deps";
 import worker from "../../src/index";
 import { getJobState } from "../../src/job-state";
 import { type Harness, harness, NOW, seedWorkspace } from "../helpers";
@@ -83,6 +86,60 @@ it("the Worker runs the five-minute cron and rejects an unknown one", async () =
       createExecutionContext(),
     ),
   ).rejects.toThrow("unknown cron: 1 1 1 1 1");
+});
+
+it("each cron runs its own steps through handleScheduled, and a failed step fails the run", async () => {
+  const lines: Record<string, unknown>[] = [];
+  const log = createLogger(
+    { svc: "jobs", reqId: "r" },
+    { sink: (line) => lines.push(JSON.parse(line)) },
+  );
+  const run = async (cron: string, overrides: DepsOverrides = {}) => {
+    const ctx = createExecutionContext();
+    try {
+      await handleScheduled(createScheduledController({ cron, scheduledTime: NOW }), env, ctx, {
+        now: () => NOW,
+        log,
+        ...overrides,
+      });
+    } finally {
+      await waitOnExecutionContext(ctx);
+    }
+  };
+  const steps = () =>
+    lines.filter((l) => l.msg === "cron.step").map((l) => [l.step, l.ok, l.result]);
+
+  // The result shapes differ, so each line also says which function the step ran.
+  await run(CRON_NIGHTLY);
+  expect(steps()).toEqual([
+    ["partition_maintenance", true, undefined],
+    ["snapshot_gc", true, { boards: 0, deleted: 0 }],
+    ["audit_export", true, { days: ["2026-12-23", "2026-12-24"], rows: 0 }],
+    ["dlq_drain", true, { kept: 0, purged: 0, byQueue: {} }],
+    ["anonymous_purge", true, { purged: 0 }],
+  ]);
+  expect(await getJobState(h.db, "cron.nightly.last_run")).toEqual({ at: NOW.toISOString() });
+
+  lines.length = 0;
+  await run(CRON_FIVE_MINUTE);
+  expect(steps()).toEqual([
+    ["usage_rollup", true, { events: 0, lastId: 0 }],
+    ["meter_sweep", true, { swept: 0, failed: 0, flushed: 0 }],
+  ]);
+
+  lines.length = 0;
+  const blobs = Object.create(getBlobs(env));
+  blobs.list = async () => {
+    throw new Error("blobs down");
+  };
+  await expect(run(CRON_NIGHTLY, { blobs })).rejects.toThrow("cron 0 3 * * * failed: dlq_drain");
+  expect(steps().map(([step, ok]) => [step, ok])).toEqual([
+    ["partition_maintenance", true],
+    ["snapshot_gc", true],
+    ["audit_export", true],
+    ["dlq_drain", false],
+    ["anonymous_purge", true],
+  ]);
 });
 
 it("sweeps only workspaces active in the last 15 minutes and survives a failing meter", async () => {

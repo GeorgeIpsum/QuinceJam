@@ -15,7 +15,7 @@ import {
   type EventOf,
 } from "../../src/queues/event-handlers";
 import { InvalidMessageError } from "../../src/queues/runner";
-import { type Harness, harness, listKeys, seedWorkspace, snap } from "../helpers";
+import { type Harness, harness, listKeys, only, seedWorkspace, snap } from "../helpers";
 
 let h: Harness;
 beforeEach(async () => {
@@ -144,6 +144,64 @@ it("audit.record is keyed on the message id", async () => {
   expect(rows.map((r) => [r.id, r.action, r.createdAt.toISOString()])).toEqual([
     [msg.id, "board.create", "2026-12-25T10:00:00.000Z"],
   ]);
+});
+
+it("the consumer stores usage.record and audit.record with every field of the message", async () => {
+  const { workspaceId, userId, boardId } = await seedWorkspace(h.db);
+  const usage = makeMessage<EventOf<"usage.record">>({
+    type: "usage.record",
+    workspaceId,
+    userId,
+    boardId,
+    featureKey: "board.session",
+    qty: 2,
+    occurredAt: 1798192800000,
+    idempotencyKey: "jti-9",
+    meta: { source: "ticket" },
+  });
+  const audit = makeMessage<EventOf<"audit.record">>({
+    type: "audit.record",
+    workspaceId,
+    actorType: "api_key",
+    actorId: "key-1",
+    action: "board.update",
+    targetType: "board",
+    targetId: boardId,
+    ip: "203.0.113.7",
+    userAgent: "ua/1",
+    meta: { k: "v" },
+    createdAt: 1798192800000,
+  });
+  const batch = createMessageBatch("qj-events", [
+    { id: "u1", timestamp: new Date(), attempts: 1, body: usage },
+    { id: "a1", timestamp: new Date(), attempts: 1, body: audit },
+  ]);
+  const ctx = createExecutionContext();
+  await handleQueue(batch, env, ctx);
+  expect((await getQueueResult(batch, ctx)).explicitAcks).toEqual(["u1", "a1"]);
+  expect(
+    only(await h.db.select().from(usageEvents).where(eq(usageEvents.workspaceId, workspaceId))),
+  ).toMatchObject({
+    userId,
+    boardId,
+    featureKey: "board.session",
+    qty: 2,
+    idempotencyKey: "jti-9",
+    meta: { source: "ticket" },
+  });
+  expect(
+    only(await h.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId))),
+  ).toMatchObject({
+    id: audit.id,
+    actorType: "api_key",
+    actorId: "key-1",
+    action: "board.update",
+    targetType: "board",
+    targetId: boardId,
+    ip: "203.0.113.7",
+    userAgent: "ua/1",
+    meta: { k: "v" },
+  });
 });
 
 it("the Worker acks a staging batch, archives a poison message and still handles the rest", async () => {

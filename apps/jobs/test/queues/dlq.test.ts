@@ -1,8 +1,11 @@
+import { createExecutionContext, createMessageBatch, getQueueResult } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import type { Blobs } from "@quincejam/adapters";
 import { makeMessage, type WebhooksMessage } from "@quincejam/protocol/queue";
 import { uuidv7 } from "uuidv7";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { drainDeadLetters } from "../../src/crons/dlq-drain";
+import { handleQueue } from "../../src/queues/dispatch";
 import { consumeDlq } from "../../src/queues/dlq";
 import type { EventOf } from "../../src/queues/event-handlers";
 import {
@@ -11,6 +14,7 @@ import {
   type Harness,
   harness,
   listKeys,
+  NOW,
   readBlobText,
   seedDelivery,
 } from "../helpers";
@@ -57,6 +61,19 @@ it("marks the delivery of a dead webhook.deliver message dead", async () => {
   expect(await listKeys(h.deps, "dlq/qj-webhooks/")).toEqual([
     `dlq/qj-webhooks/2026-12-25/${body.id}.json`,
   ]);
+});
+
+it("a staging qj-dlq batch reaches the dead-letter consumer through handleQueue", async () => {
+  const d = await seedDelivery();
+  const body = makeMessage<WebhooksMessage>({ type: "webhook.deliver", deliveryId: d.id });
+  const batch = createMessageBatch("qj-dlq-staging", [
+    { id: "d1", timestamp: new Date(), attempts: 4, body },
+  ]);
+  const ctx = createExecutionContext();
+  await handleQueue(batch, env, ctx, { now: () => NOW });
+  expect((await getQueueResult(batch, ctx)).explicitAcks).toEqual(["d1"]);
+  expect((await delivery(d.id)).status).toBe("dead");
+  expect(await listKeys(h.deps, "dlq/")).toEqual([`dlq/qj-webhooks/2026-12-25/${body.id}.json`]);
 });
 
 it("retries when the archive cannot be written", async () => {
