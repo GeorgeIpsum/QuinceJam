@@ -1,9 +1,11 @@
 import { createDeps, type DepsOverrides, type JobsDeps } from "../deps";
 import type { JobsEnv } from "../env";
 import { type JobStateKey, setJobState } from "../job-state";
+import { purgeAnonymousUsers } from "./anonymous-purge";
 import { exportAudit } from "./audit-export";
 import { drainDeadLetters } from "./dlq-drain";
 import { sweepMeters } from "./meter-sweep";
+import { runPartitionMaintenance } from "./partitions";
 import { gcSnapshots } from "./snapshot-gc";
 import { rollupUsage } from "./usage-rollup";
 
@@ -21,9 +23,11 @@ export const FIVE_MINUTE_STEPS: CronStep[] = [
 ];
 
 export const NIGHTLY_STEPS: CronStep[] = [
+  { name: "partition_maintenance", run: runPartitionMaintenance },
   { name: "snapshot_gc", run: gcSnapshots },
   { name: "audit_export", run: exportAudit },
   { name: "dlq_drain", run: drainDeadLetters },
+  { name: "anonymous_purge", run: purgeAnonymousUsers },
 ];
 
 const SCHEDULES: Record<string, { lastRun: JobStateKey; steps: CronStep[] }> = {
