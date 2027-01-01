@@ -14,8 +14,17 @@ import {
   applyUsageRecord,
   type EventOf,
 } from "../../src/queues/event-handlers";
+import { consumeEvents } from "../../src/queues/events";
 import { InvalidMessageError } from "../../src/queues/runner";
-import { type Harness, harness, listKeys, only, seedWorkspace, snap } from "../helpers";
+import {
+  fakeMessage,
+  type Harness,
+  harness,
+  listKeys,
+  only,
+  seedWorkspace,
+  snap,
+} from "../helpers";
 
 let h: Harness;
 beforeEach(async () => {
@@ -202,6 +211,48 @@ it("the consumer stores usage.record and audit.record with every field of the me
     userAgent: "ua/1",
     meta: { k: "v" },
   });
+});
+
+it("a timestamp no Date can hold is archived as invalid at once, before any effect", async () => {
+  const { workspaceId, userId, boardId } = await seedWorkspace(h.db);
+  // One past the last millisecond a Date can hold; an integer, so the schema accepts it.
+  const beyond = 8.64e15 + 1;
+  const usage = makeMessage<EventOf<"usage.record">>({
+    type: "usage.record",
+    workspaceId,
+    featureKey: "board.session",
+    qty: 1,
+    occurredAt: beyond,
+    idempotencyKey: "jti-late",
+  });
+  const audit = makeMessage<EventOf<"audit.record">>({
+    type: "audit.record",
+    workspaceId,
+    actorType: "user",
+    actorId: userId,
+    action: "board.create",
+    targetType: "board",
+    targetId: boardId,
+    createdAt: beyond,
+  });
+  const messages = [
+    fakeMessage({ ...snap(boardId, workspaceId, 1), ts: beyond }),
+    fakeMessage({ ...snap(boardId, workspaceId, 2), editedAt: beyond }),
+    fakeMessage(usage),
+    fakeMessage(audit),
+  ];
+  expect(await consumeEvents(h.deps, { queue: "qj-events", messages })).toEqual({
+    ack: 0,
+    retry: 0,
+    dead: 4,
+  });
+  for (const m of messages) {
+    expect(m.ack).toHaveBeenCalledOnce();
+    expect(m.retry).not.toHaveBeenCalled();
+  }
+  expect(await listKeys(h.deps, "dlq/qj-events/")).toHaveLength(4);
+  expect((await board(boardId)).snapshotSeq).toBe(0);
+  expect(h.sent).toEqual([]);
 });
 
 it("the Worker acks a staging batch, archives a poison message and still handles the rest", async () => {

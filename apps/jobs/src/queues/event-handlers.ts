@@ -13,6 +13,18 @@ function isUsageKey(key: string): key is UsageKey {
 }
 
 /**
+ * A message timestamp (ms since epoch) as a Date. The schema takes any integer, and one that no
+ * Date can hold would otherwise throw a RangeError at the insert and be retried to no end.
+ */
+export function messageDate(ms: number, field: string): Date {
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) {
+    throw new InvalidMessageError(`${field} is not a time a Date can hold`);
+  }
+  return date;
+}
+
+/**
  * Records a snapshot the room has uploaded. Repeatable, and the row never moves backwards.
  *
  * `applied`: this call changed the row. `current`: the board is live and its row, in the workspace
@@ -34,6 +46,7 @@ export async function applyBoardSnapshotted(
   if (msg.key !== expectedKey) {
     throw new InvalidMessageError("board.snapshotted: the key is not this board's snapshot key");
   }
+  const lastEditedAt = messageDate(msg.editedAt, "board.snapshotted: editedAt");
 
   const updated = await deps.db
     .update(boards)
@@ -42,7 +55,7 @@ export async function applyBoardSnapshotted(
       snapshotSeq: msg.seq,
       sizeBytes: msg.sizeBytes,
       docFrontiers: msg.frontiers,
-      lastEditedAt: new Date(msg.editedAt),
+      lastEditedAt,
       // The column has an update hook in the schema; a snapshot is not an edit of the row's
       // metadata, so the stored value is written back.
       updatedAt: sql`${boards.updatedAt}`,
@@ -83,6 +96,7 @@ export async function applyUsageRecord(
   if (!isUsageKey(featureKey)) {
     throw new InvalidMessageError(`usage.record: unknown usage key "${featureKey}"`);
   }
+  const occurredAt = messageDate(msg.occurredAt, "usage.record: occurredAt");
   return recordUsage(deps.db, {
     workspaceId: msg.workspaceId,
     featureKey,
@@ -90,7 +104,7 @@ export async function applyUsageRecord(
     idempotencyKey: msg.idempotencyKey,
     userId: msg.userId,
     boardId: msg.boardId,
-    occurredAt: new Date(msg.occurredAt),
+    occurredAt,
     meta: msg.meta,
   });
 }
@@ -103,6 +117,7 @@ export async function applyAuditRecord(
   deps: JobsDeps,
   msg: EventOf<"audit.record">,
 ): Promise<{ inserted: boolean }> {
+  const createdAt = messageDate(msg.createdAt, "audit.record: createdAt");
   return recordAudit(deps.db, {
     id: msg.id,
     workspaceId: msg.workspaceId,
@@ -114,6 +129,6 @@ export async function applyAuditRecord(
     ip: msg.ip,
     userAgent: msg.userAgent,
     meta: msg.meta,
-    createdAt: new Date(msg.createdAt),
+    createdAt,
   });
 }

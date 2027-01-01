@@ -1,7 +1,12 @@
 import { type EventsMessage, EventsMessageSchema } from "@quincejam/protocol/queue";
 import type { JobsDeps } from "../deps";
 import { fanOutWebhookEvent } from "../webhooks/fanout";
-import { applyAuditRecord, applyBoardSnapshotted, applyUsageRecord } from "./event-handlers";
+import {
+  applyAuditRecord,
+  applyBoardSnapshotted,
+  applyUsageRecord,
+  messageDate,
+} from "./event-handlers";
 import { eventsRetryDelaySeconds, type Outcome, runMessages } from "./runner";
 
 /**
@@ -9,6 +14,8 @@ import { eventsRetryDelaySeconds, type Outcome, runMessages } from "./runner";
  * of the message body, which a redelivery keeps whatever queue message id it arrives under.
  */
 export async function handleEvent(msg: EventsMessage, deps: JobsDeps): Promise<void> {
+  // Read first, so a message whose envelope time is invalid is refused before any effect.
+  const from = source(msg);
   switch (msg.type) {
     case "board.snapshotted": {
       // On `current`, not on `applied`: a redelivery after a crash between the update and the
@@ -16,7 +23,7 @@ export async function handleEvent(msg: EventsMessage, deps: JobsDeps): Promise<v
       const { current } = await applyBoardSnapshotted(deps, msg);
       if (!current) return;
       await fanOutWebhookEvent(deps, {
-        ...source(msg),
+        ...from,
         workspaceId: msg.workspaceId,
         type: "board.snapshotted",
         data: { board_id: msg.boardId, seq: msg.seq, size_bytes: msg.sizeBytes },
@@ -31,7 +38,7 @@ export async function handleEvent(msg: EventsMessage, deps: JobsDeps): Promise<v
       return;
     case "domain.event":
       await fanOutWebhookEvent(deps, {
-        ...source(msg),
+        ...from,
         workspaceId: msg.workspaceId,
         type: msg.eventType,
         data: msg.data,
@@ -46,7 +53,7 @@ export async function handleEvent(msg: EventsMessage, deps: JobsDeps): Promise<v
 function source(msg: EventsMessage): { sourceId: string; createdAt: Date; reqId?: string } {
   return {
     sourceId: msg.id,
-    createdAt: new Date(msg.ts),
+    createdAt: messageDate(msg.ts, "ts"),
     ...(msg.reqId === undefined ? {} : { reqId: msg.reqId }),
   };
 }
