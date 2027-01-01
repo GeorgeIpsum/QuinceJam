@@ -255,6 +255,42 @@ it("a timestamp no Date can hold is archived as invalid at once, before any effe
   expect(h.sent).toEqual([]);
 });
 
+it("a failed insert is retried with a line that says why and holds none of the bound values", async () => {
+  const { workspaceId, boardId } = await seedWorkspace(h.db);
+  const audit = makeMessage<EventOf<"audit.record">>({
+    type: "audit.record",
+    workspaceId,
+    actorType: "user",
+    // Postgres refuses a NUL in text, so the insert fails in the database.
+    actorId: "user\u0000id",
+    action: "board.update",
+    targetType: "board",
+    targetId: boardId,
+    ip: "203.0.113.7",
+    userAgent: "ua/secret-agent",
+    createdAt: 1798192800000,
+  });
+  const m = fakeMessage(audit, { attempts: 3 });
+  expect(await consumeEvents(h.deps, { queue: "qj-events", messages: [m] })).toEqual({
+    ack: 0,
+    retry: 1,
+    dead: 0,
+  });
+  expect(m.retry).toHaveBeenCalledWith({ delaySeconds: 20 });
+  const line = only(h.lines.filter((l) => l.msg === "queue.message"));
+  expect(line).toMatchObject({
+    lvl: "error",
+    outcome: "retry",
+    err: {
+      message: expect.stringMatching(/^Failed query: insert into "audit_events"/),
+      cause: { message: expect.any(String), code: expect.any(String) },
+    },
+  });
+  const text = JSON.stringify(line);
+  expect(text).not.toContain("203.0.113.7");
+  expect(text).not.toContain("ua/secret-agent");
+});
+
 it("the Worker acks a staging batch, archives a poison message and still handles the rest", async () => {
   const { workspaceId, boardId } = await seedWorkspace(h.db);
   const ping = makeMessage<EventOf<"health.ping">>({ type: "health.ping" });

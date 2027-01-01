@@ -1296,6 +1296,7 @@ export function healthz(
 Facts fixed by Plan 01 that later plans parse or assert:
 
 - Log line: `ts` is `Date.now()` (epoch milliseconds, a number), never an ISO string. `svc` is the short Worker name: `web`, `api`, `rt`, `jobs`, `cache`; sub-loggers that are not a Worker use their own name (`messenger`, `selfhost`). The default level is `info`. Plan 08's log tooling keys on these values.
+- `err` on a log line is `{ name, message, stack, cause? }`. For a failed query (Drizzle's `Failed query: <sql>\nparams: <values>`) the message and the stack end before `params`, so the bound values of a statement are never logged; `cause` is `{ name, message, code? }` of the wrapped error, one level deep, which for a failed query is the database's message and SQLSTATE.
 - `getRequestId` accepts an incoming header only when it matches `^[A-Za-z0-9._:-]{1,128}$`; anything else is replaced by a new UUIDv7.
 - Only the Hono `requestId(svc)` middleware echoes `X-QJ-Request-Id` on the response (api and rt use it). The web and jobs health handlers are plain `fetch` handlers and do not have to echo it; Plan 08's health check asserts the echo for api and rt only.
 - `healthz`: `version` is `env.VERSION?.id || env.QJ_VERSION || "dev"` (an empty `VERSION.id`, as in local development, falls through); every check runs with a 5000 ms timeout and a timeout counts as `fail`.
