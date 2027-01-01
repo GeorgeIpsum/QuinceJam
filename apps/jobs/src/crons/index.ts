@@ -22,12 +22,17 @@ export const FIVE_MINUTE_STEPS: CronStep[] = [
   { name: "meter_sweep", run: sweepMeters },
 ];
 
+/**
+ * `snapshot_gc` is last: it lists the blobs of every recently edited board with no bound on one
+ * run, and a step that uses up the invocation (subrequests or wall time) takes the steps after
+ * it down with it, which the try/catch around each step cannot prevent.
+ */
 export const NIGHTLY_STEPS: CronStep[] = [
   { name: "partition_maintenance", run: runPartitionMaintenance },
-  { name: "snapshot_gc", run: gcSnapshots },
   { name: "audit_export", run: exportAudit },
   { name: "dlq_drain", run: drainDeadLetters },
   { name: "anonymous_purge", run: purgeAnonymousUsers },
+  { name: "snapshot_gc", run: gcSnapshots },
 ];
 
 const SCHEDULES: Record<string, { lastRun: JobStateKey; steps: CronStep[] }> = {

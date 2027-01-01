@@ -131,12 +131,12 @@ it("reports the partition at the premake horizon when it is missing", async () =
   expect(await missingHorizonPartition(h.db)).toBeNull();
 });
 
-it("the nightly cron runs its five steps in order", () => {
+it("the nightly cron runs its five steps in order, the unbounded one last", () => {
   expect(NIGHTLY_STEPS.map((s) => s.name)).toEqual([
     "partition_maintenance",
-    "snapshot_gc",
     "audit_export",
     "dlq_drain",
     "anonymous_purge",
+    "snapshot_gc",
   ]);
 });

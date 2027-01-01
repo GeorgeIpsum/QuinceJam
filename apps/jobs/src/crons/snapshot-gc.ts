@@ -5,7 +5,12 @@ import type { JobsDeps } from "../deps";
 
 export const SNAPSHOT_KEEP_PREVIOUS = 2;
 export const SNAPSHOT_GC_GRACE_HOURS = 24;
-export const SNAPSHOT_GC_LOOKBACK_DAYS = 2;
+/**
+ * A blob is collectable from 24 h after its upload, and its board is looked at only while it is
+ * inside this window. At 2 days that left one nightly run for the last snapshots of a board
+ * that goes idle; at 7 there are six, so a failed or missed night is made up.
+ */
+export const SNAPSHOT_GC_LOOKBACK_DAYS = 7;
 
 /** The most keys one `delete` call of an object store takes (R2 and S3 both stop at 1,000). */
 const DELETE_BATCH = 1_000;
@@ -37,8 +42,8 @@ export function snapshotKeysToDelete(
 
 /**
  * Nightly: deletes the superseded snapshot blobs of every board with a snapshot (`snapshot_seq`
- * above 0) that was edited in the last 2 days. A board nobody edits gets no new snapshot, so
- * there is nothing new to collect for it. `boards` counts the boards looked at.
+ * above 0) that was edited in the last 7 days. A board nobody edits gets no new snapshot, so
+ * once its last ones are past the grace there is nothing new to collect for it. `boards` counts the boards looked at.
  */
 export async function gcSnapshots(deps: JobsDeps): Promise<{ boards: number; deleted: number }> {
   const now = deps.now();

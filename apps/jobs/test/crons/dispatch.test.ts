@@ -113,10 +113,10 @@ it("each cron runs its own steps through handleScheduled, and a failed step fail
   await run(CRON_NIGHTLY);
   expect(steps()).toEqual([
     ["partition_maintenance", true, undefined],
-    ["snapshot_gc", true, { boards: 0, deleted: 0 }],
     ["audit_export", true, { days: ["2026-12-23", "2026-12-24"], rows: 0 }],
     ["dlq_drain", true, { kept: 0, purged: 0, byQueue: {} }],
     ["anonymous_purge", true, { purged: 0 }],
+    ["snapshot_gc", true, { boards: 0, deleted: 0 }],
   ]);
   expect(await getJobState(h.db, "cron.nightly.last_run")).toEqual({ at: NOW.toISOString() });
 
@@ -135,10 +135,10 @@ it("each cron runs its own steps through handleScheduled, and a failed step fail
   await expect(run(CRON_NIGHTLY, { blobs })).rejects.toThrow("cron 0 3 * * * failed: dlq_drain");
   expect(steps().map(([step, ok]) => [step, ok])).toEqual([
     ["partition_maintenance", true],
-    ["snapshot_gc", true],
     ["audit_export", true],
     ["dlq_drain", false],
     ["anonymous_purge", true],
+    ["snapshot_gc", true],
   ]);
 });
 

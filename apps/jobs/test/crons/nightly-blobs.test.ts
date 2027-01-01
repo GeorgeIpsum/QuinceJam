@@ -40,7 +40,7 @@ it("keeps the current snapshot, newer ones and two predecessors; honours the 24 
     ),
   ).toEqual([key(2)]);
   expect([SNAPSHOT_KEEP_PREVIOUS, SNAPSHOT_GC_GRACE_HOURS, SNAPSHOT_GC_LOOKBACK_DAYS]).toEqual([
-    2, 24, 2,
+    2, 24, 7,
   ]);
 });
 
@@ -52,7 +52,7 @@ it("deletes superseded snapshot blobs of recently edited boards only", async () 
   const idle = await seedWorkspace(h.db);
   for (const [w, edited] of [
     [active, new Date(later.getTime() - 3_600_000)],
-    [idle, new Date(later.getTime() - 3 * 86_400_000)],
+    [idle, new Date(later.getTime() - 8 * 86_400_000)],
   ] as const) {
     for (const seq of [1, 2, 3, 4]) {
       await h.deps.blobs.put(blobKeys.boardSnapshot(w.boardId, seq), "x");
