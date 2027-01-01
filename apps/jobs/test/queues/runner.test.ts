@@ -74,6 +74,16 @@ it("acks, retries with backoff, archives poison messages and keeps going", async
   ).not.toBeNull();
   const logged = h.lines.filter((l) => l.msg === "queue.message");
   expect(logged.map((l) => l.outcome)).toEqual(["ack", "retry", "dead", "dead", "retry"]);
+  // An archived message is a warning that says why, without the values of the body.
+  expect(logged.map((l) => l.lvl)).toEqual(["info", "error", "warn", "warn", "info"]);
+  expect(logged.map((l) => l.reason)).toEqual([
+    undefined,
+    undefined,
+    expect.stringMatching(/^schema: /),
+    "never valid",
+    undefined,
+  ]);
+  expect(JSON.stringify(logged[2])).not.toContain("world");
   expect(logged[0]).toMatchObject({
     queue: "qj-events",
     type: "t",

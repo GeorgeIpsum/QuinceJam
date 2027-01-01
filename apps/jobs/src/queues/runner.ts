@@ -41,9 +41,21 @@ function bodyFields(body: unknown): LogFields {
   return fields;
 }
 
+type Settled = { outcome: Outcome; err?: unknown; reason?: string };
+
+/** Where a body fails the schema and how, without any of its values. */
+function schemaReason(error: z.ZodError): string {
+  const issues = error.issues
+    .slice(0, 5)
+    .map((issue) => `${issue.path.join(".") || "(body)"} ${issue.code}`);
+  return `schema: ${issues.join(", ")}`;
+}
+
 /**
  * Settles every message of the batch on its own: ack, retry, or archive under the dead-letter
- * prefix and ack. One `queue.message` line per message. Never throws.
+ * prefix and ack. One `queue.message` line per message: `info` for an ack or a retry the handler
+ * asked for, `warn` with a `reason` for an archived message (it is acked, so the line and the
+ * archive are all that is left of it), `error` with `err` for a failure of ours. Never throws.
  */
 export async function runMessages<T extends { id: string }>(
   deps: JobsDeps,
@@ -62,7 +74,7 @@ export async function runMessages<T extends { id: string }>(
   };
 
   /** Archives and acks. A failed archive write sends the message back at the default delay. */
-  const bury = async (message: Message<unknown>): Promise<{ outcome: Outcome; err?: unknown }> => {
+  const bury = async (message: Message<unknown>, reason: string): Promise<Settled> => {
     try {
       await archiveDeadLetter(deps, {
         queue,
@@ -76,19 +88,17 @@ export async function runMessages<T extends { id: string }>(
       return { outcome: "retry", err };
     }
     message.ack();
-    return { outcome: "dead" };
+    return { outcome: "dead", reason };
   };
 
-  const settle = async (
-    message: Message<unknown>,
-  ): Promise<{ outcome: Outcome; err?: unknown }> => {
+  const settle = async (message: Message<unknown>): Promise<Settled> => {
     const parsed = opts.schema.safeParse(message.body);
-    if (!parsed.success) return bury(message);
+    if (!parsed.success) return bury(message, schemaReason(parsed.error));
     let result: Awaited<ReturnType<RunOptions<T>["handle"]>>;
     try {
       result = await opts.handle(parsed.data, deps);
     } catch (err) {
-      if (err instanceof InvalidMessageError) return bury(message);
+      if (err instanceof InvalidMessageError) return bury(message, err.message);
       retry(message);
       return { outcome: "retry", err };
     }
@@ -102,7 +112,7 @@ export async function runMessages<T extends { id: string }>(
 
   const run = async (message: Message<unknown>): Promise<void> => {
     const started = Date.now();
-    let settled: { outcome: Outcome; err?: unknown };
+    let settled: Settled;
     try {
       settled = await settle(message);
     } catch (err) {
@@ -119,7 +129,9 @@ export async function runMessages<T extends { id: string }>(
       ...bodyFields(message.body),
     };
     if ("err" in settled) deps.log.error("queue.message", { ...fields, err: settled.err });
-    else deps.log.info("queue.message", fields);
+    else if (settled.outcome === "dead") {
+      deps.log.warn("queue.message", { ...fields, reason: settled.reason });
+    } else deps.log.info("queue.message", fields);
   };
 
   if (opts.concurrency === "parallel") {

@@ -80,6 +80,19 @@ it("rolls events into month and lifetime counters and appends the ledger exactly
   ]);
 });
 
+it("names the ledger file it cannot extend", async () => {
+  const { workspaceId } = await seedWorkspace(h.db);
+  const key = `usage/${workspaceId}/2026-12.ndjson`;
+  await h.deps.blobs.put(key, '{"id":1}\n{"id":2,"qt');
+  await use(workspaceId, "a", 1, "2026-12-01T00:00:00.000Z");
+  const failure = await rollupUsage(h.deps).catch((err: unknown) => err);
+  expect(failure).toBeInstanceOf(Error);
+  expect((failure as Error).message).toContain(key);
+  expect((failure as Error).cause).toBeInstanceOf(SyntaxError);
+  // Nothing was committed: the run can be repeated once the file is repaired.
+  expect(await getJobState(h.db, "usage.rollup.watermark")).toEqual({ lastId: 0 });
+});
+
 it("repairs a run that wrote the ledger but never advanced the watermark", async () => {
   const { workspaceId } = await seedWorkspace(h.db);
   await use(workspaceId, "a", 1, "2026-12-01T00:00:00.000Z");

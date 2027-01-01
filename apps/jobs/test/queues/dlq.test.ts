@@ -6,7 +6,7 @@ import { uuidv7 } from "uuidv7";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { drainDeadLetters } from "../../src/crons/dlq-drain";
 import { handleQueue } from "../../src/queues/dispatch";
-import { consumeDlq } from "../../src/queues/dlq";
+import { consumeDlq, dlqRetryDelaySeconds } from "../../src/queues/dlq";
 import type { EventOf } from "../../src/queues/event-handlers";
 import {
   delivery,
@@ -84,11 +84,15 @@ it("retries when the archive cannot be written", async () => {
   };
   h = await harness({ blobs });
   const m = fakeMessage({ type: "health.ping", id: uuidv7() });
-  expect(await consumeDlq(h.deps, { queue: "qj-dlq", messages: [m] })).toEqual({
+  const again = fakeMessage({ type: "health.ping", id: uuidv7() }, { attempts: 3 });
+  expect(await consumeDlq(h.deps, { queue: "qj-dlq", messages: [m, again] })).toEqual({
     archived: 0,
-    retried: 1,
+    retried: 2,
   });
-  expect(m.retry).toHaveBeenCalledWith();
+  // The last stop of a message: each retry waits longer, to outlast a short outage.
+  expect(m.retry).toHaveBeenCalledWith({ delaySeconds: 30 });
+  expect(again.retry).toHaveBeenCalledWith({ delaySeconds: 120 });
+  expect([1, 2, 3, 4, 9].map(dlqRetryDelaySeconds)).toEqual([30, 60, 120, 240, 300]);
 });
 
 it("purges archives older than 30 days and reports the rest", async () => {

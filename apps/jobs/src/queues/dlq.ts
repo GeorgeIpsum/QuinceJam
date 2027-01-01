@@ -4,6 +4,15 @@ import { and, eq, inArray } from "drizzle-orm";
 import { archiveDeadLetter, deadLetterMessageId, originQueue } from "../dead-letter";
 import type { JobsDeps } from "../deps";
 
+/**
+ * `qj-dlq` has three retries and no dead letter queue of its own, so a message that cannot be
+ * archived is lost after them. 30 s doubling (capped at 5 minutes) gives a short outage of the
+ * blob store or the database time to pass.
+ */
+export function dlqRetryDelaySeconds(attempts: number): number {
+  return Math.min(30 * 2 ** (attempts - 1), 300);
+}
+
 function reqIdOf(body: unknown): { reqId?: string } {
   if (typeof body !== "object" || body === null) return {};
   const reqId = (body as Record<string, unknown>).reqId;
@@ -41,7 +50,7 @@ async function bury(deps: JobsDeps, message: Message<unknown>): Promise<string> 
 
 /**
  * The `qj-dlq` consumer. Every message is archived and acked, whatever its body; one that cannot
- * be archived goes back at the consumer's delay. Both steps are repeatable. Never throws.
+ * be archived goes back with a growing delay. Both steps are repeatable. Never throws.
  */
 export async function consumeDlq(
   deps: JobsDeps,
@@ -62,7 +71,7 @@ export async function consumeDlq(
       counts.archived += 1;
     } catch (err) {
       deps.log.error("dlq.failed", { ...fields, err });
-      message.retry();
+      message.retry({ delaySeconds: dlqRetryDelaySeconds(message.attempts) });
       counts.retried += 1;
     }
   }

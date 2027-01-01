@@ -37,6 +37,9 @@ function lastLedgerId(text: string): number {
  * Read-modify-write of usage/{ws}/{yyyy-mm}.ndjson: object stores have no append, so the file is
  * rewritten whole. Lines with id <= the file's last id are dropped, which makes the write
  * repeatable when the run that made it never advanced the watermark. `lines` must be in id order.
+ *
+ * A failure names the file: one file that cannot be read, parsed or written stops the rollup of
+ * every workspace (the watermark is shared), and the key is what an operator has to repair.
  */
 export async function appendUsageLedger(
   deps: JobsDeps,
@@ -45,16 +48,20 @@ export async function appendUsageLedger(
   lines: UsageLedgerLine[],
 ): Promise<{ appended: number }> {
   const key = blobKeys.usageLedger(workspaceId, month);
-  const object = await deps.blobs.get(key);
-  const existing = object ? await object.text() : "";
-  const lastId = lastLedgerId(existing);
-  const fresh = lines.filter((line) => line.id > lastId);
-  if (fresh.length === 0) return { appended: 0 };
+  try {
+    const object = await deps.blobs.get(key);
+    const existing = object ? await object.text() : "";
+    const lastId = lastLedgerId(existing);
+    const fresh = lines.filter((line) => line.id > lastId);
+    if (fresh.length === 0) return { appended: 0 };
 
-  const head = existing === "" || existing.endsWith("\n") ? existing : `${existing}\n`;
-  const tail = fresh.map((line) => `${JSON.stringify(line)}\n`).join("");
-  await deps.blobs.put(key, head + tail, { contentType: "application/x-ndjson" });
-  return { appended: fresh.length };
+    const head = existing === "" || existing.endsWith("\n") ? existing : `${existing}\n`;
+    const tail = fresh.map((line) => `${JSON.stringify(line)}\n`).join("");
+    await deps.blobs.put(key, head + tail, { contentType: "application/x-ndjson" });
+    return { appended: fresh.length };
+  } catch (cause) {
+    throw new Error(`usage ledger ${key} cannot be extended`, { cause });
+  }
 }
 
 function ledgerLine(row: typeof usageEvents.$inferSelect): UsageLedgerLine {
