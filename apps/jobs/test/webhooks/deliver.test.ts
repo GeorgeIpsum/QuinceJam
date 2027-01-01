@@ -8,7 +8,11 @@ import { uuidv7 } from "uuidv7";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { consumeWebhooks } from "../../src/queues/webhooks";
 import { webhookRetryDelaySeconds } from "../../src/webhooks/backoff";
-import { deliverWebhook, WEBHOOK_TIMEOUT_MS } from "../../src/webhooks/deliver";
+import {
+  deliverWebhook,
+  WEBHOOK_MAX_CONCURRENT_REQUESTS,
+  WEBHOOK_TIMEOUT_MS,
+} from "../../src/webhooks/deliver";
 import {
   delivery,
   fakeMessage,
@@ -107,6 +111,17 @@ it("pending -> failed: retry scheduled 30 s out and the failure counted", async 
   // Without a request id of the message, no header is sent and the line carries the batch's id.
   expect(new Headers(only(fetch.mock.calls)[1].headers).has("X-QJ-Request-Id")).toBe(false);
   expect(only(deliveryLines())).toMatchObject({ status: "failed", reqId: h.deps.reqId });
+  expect(h.lines.filter((line) => line.msg === "webhook.disabled")).toEqual([]);
+});
+
+it("leaves out a request id that is not a header value instead of failing the attempt", async () => {
+  const fetch = answers(204);
+  h = await harness({ fetch });
+  const d = await seedDelivery();
+  // A runtime refuses this header value before any request is made.
+  expect(await deliverWebhook(h.deps, d.id, "bad\nid")).toMatchObject({ status: "ok" });
+  expect(Object.keys(only(fetch.mock.calls)[1].headers ?? {})).not.toContain("X-QJ-Request-Id");
+  expect(await hook(d.hookId)).toMatchObject({ failureCount: 0, active: true });
 });
 
 it("failed -> dead on the 8th attempt", async () => {
@@ -132,6 +147,12 @@ it("disables the webhook at the 8th consecutive failure and kills the delivery i
   });
   expect(await hook(d.hookId)).toMatchObject({ failureCount: 8, active: false });
   expect(await delivery(d.id)).toMatchObject({ status: "dead", attempts: 1, nextAttemptAt: null });
+  expect(only(h.lines.filter((line) => line.msg === "webhook.disabled"))).toMatchObject({
+    lvl: "warn",
+    webhookId: d.hookId,
+    wid: d.workspaceId,
+    failureCount: 8,
+  });
 });
 
 it("an inactive webhook kills the delivery without a request", async () => {
@@ -272,4 +293,43 @@ it("a receiver that hangs does not hold up the rest of the batch", async () => {
     release();
   }
   expect(await done).toEqual({ ack: 2, retry: 0, dead: 0 });
+});
+
+it("starts at most five requests at once and a timeout only with its request", async () => {
+  const timeout = vi.spyOn(AbortSignal, "timeout");
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let inFlight = 0;
+  let most = 0;
+  const fetch = vi.fn(async (url: string, _init: RequestInit) => {
+    inFlight += 1;
+    most = Math.max(most, inFlight);
+    if (url.includes("slow")) await gate;
+    inFlight -= 1;
+    return new Response(null, { status: 204 });
+  });
+  h = await harness({ fetch });
+  // Six events for receivers that hang, and one for a healthy receiver behind them.
+  const ids: string[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    ids.push((await seedDelivery({ url: "https://slow.example.test/in" })).id);
+  }
+  const healthy = await seedDelivery();
+  const messages = [...ids, healthy.id].map((deliveryId) =>
+    fakeMessage(makeMessage<WebhooksMessage>({ type: "webhook.deliver", deliveryId })),
+  );
+  const done = consumeWebhooks(h.deps, { queue: "qj-webhooks", messages });
+  try {
+    await vi.waitFor(() => expect(inFlight).toBe(5), { timeout: 5_000 });
+    // A delivery that waits for a slot has no timeout running yet.
+    expect(timeout).toHaveBeenCalledTimes(fetch.mock.calls.length);
+  } finally {
+    release();
+  }
+  expect(await done).toEqual({ ack: 7, retry: 0, dead: 0 });
+  expect((await delivery(healthy.id)).status).toBe("ok");
+  expect(fetch).toHaveBeenCalledTimes(7);
+  expect([most, WEBHOOK_MAX_CONCURRENT_REQUESTS]).toEqual([5, 5]);
 });

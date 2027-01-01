@@ -13,6 +13,35 @@ import { webhookRetryDelaySeconds } from "./backoff";
 
 export const WEBHOOK_TIMEOUT_MS = 10_000;
 export const WEBHOOK_USER_AGENT = "QuinceJam-Webhooks/1";
+/**
+ * Requests of one batch that may be open at once. Cloudflare lets an invocation have six
+ * connections waiting for response headers and queues the rest; one is left for our own calls.
+ */
+export const WEBHOOK_MAX_CONCURRENT_REQUESTS = 5;
+
+/** The request ids `@quincejam/log` accepts from a header. Anything else is not sent as one. */
+const WELL_FORMED_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** Runs `run` once a slot is free. */
+export type RequestSlots = <T>(run: () => Promise<T>) => Promise<T>;
+
+/** `max` slots, handed out in the order they were asked for. One set per batch. */
+export function requestSlots(max: number): RequestSlots {
+  let free = max;
+  const waiting: (() => void)[] = [];
+  return async (run) => {
+    if (free > 0) free -= 1;
+    else await new Promise<void>((resolve) => waiting.push(resolve));
+    try {
+      return await run();
+    } finally {
+      // The slot goes straight to the next in line, or back.
+      const next = waiting.shift();
+      if (next) next();
+      else free += 1;
+    }
+  };
+}
 
 export type DeliveryResult =
   | { status: "ok"; attempts: number; responseCode: number }
@@ -51,11 +80,15 @@ function sendableUrl(raw: string): string | null {
  * redirect is not followed, and a request that throws or is cut at the timeout is a failed attempt
  * with no response code. A failure counts against the webhook, which is disabled at the 8th in a
  * row. Throws only for an error of ours (the database), which counts no attempt.
+ *
+ * The request waits for one of `slots`, and its 10 s start only then: a delivery that queued
+ * behind hanging receivers must not time out unsent and be counted against a healthy webhook.
  */
 export async function deliverWebhook(
   deps: JobsDeps,
   deliveryId: string,
   reqId?: string,
+  slots: RequestSlots = (run) => run(),
 ): Promise<DeliveryResult> {
   const started = Date.now();
   const [found] = await deps.db
@@ -131,22 +164,31 @@ export async function deliverWebhook(
       [WEBHOOK_HEADERS.event]: delivery.eventType,
       [WEBHOOK_HEADERS.delivery]: delivery.id,
     };
-    if (reqId !== undefined) headers[REQUEST_ID_HEADER] = reqId;
+    // An id that is not a header value would make the runtime refuse the request, and that
+    // refusal would be counted against the receiver.
+    if (reqId !== undefined && WELL_FORMED_REQUEST_ID.test(reqId)) {
+      headers[REQUEST_ID_HEADER] = reqId;
+    }
     try {
-      const res = await deps.fetch(url, {
-        method: "POST",
-        redirect: "manual",
-        signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-        headers,
-        body,
+      responseCode = await slots(async () => {
+        const res = await deps.fetch(url, {
+          method: "POST",
+          redirect: "manual",
+          signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+          headers,
+          body,
+        });
+        // Unread: nothing a receiver answers is kept, and an open body would hold the
+        // connection. An answer that was already read stands whatever the cancel does.
+        try {
+          await res.body?.cancel();
+        } catch {}
+        return res.status;
       });
-      responseCode = res.status;
-      // Unread: nothing a receiver answers is kept, and an open body would hold the connection.
-      await res.body?.cancel().catch(() => undefined);
     } catch {
       // A timeout, a refused connection, a TLS failure. The error text can name the URL, so it
-      // is not logged. An answer that was already read stands.
-      if (responseCode === null) noResponse = "fetch_error";
+      // is not logged.
+      noResponse = "fetch_error";
     }
   }
 
@@ -154,17 +196,20 @@ export async function deliverWebhook(
   const attempted = { attempts: sql`${webhookDeliveries.attempts} + 1`, responseCode };
 
   if (responseCode !== null && responseCode >= 200 && responseCode < 300) {
+    // The webhook row first, as on the failure path: two messages for one delivery, one
+    // answered 2xx and one not, must take the two row locks in the same order.
     await deps.db.transaction(async (tx) => {
+      await tx.update(webhooks).set({ failureCount: 0 }).where(eq(webhooks.id, webhook.id));
       await tx
         .update(webhookDeliveries)
         .set({ ...attempted, status: "ok", nextAttemptAt: null })
         .where(open);
-      await tx.update(webhooks).set({ failureCount: 0 }).where(eq(webhooks.id, webhook.id));
     });
     return report({ status: "ok", attempts, responseCode });
   }
 
-  const result = await deps.db.transaction(async (tx): Promise<DeliveryResult> => {
+  type Failed = { result: DeliveryResult; disabledAt?: number };
+  const { result, disabledAt } = await deps.db.transaction(async (tx): Promise<Failed> => {
     // One statement counts the failure and disables the webhook at the limit. `active AND` keeps
     // a webhook that was switched off during the request switched off.
     const [counted] = await tx
@@ -174,7 +219,12 @@ export async function deliverWebhook(
         active: sql`${webhooks.active} AND ${webhooks.failureCount} + 1 < ${WEBHOOK_DISABLE_AFTER_FAILURES}`,
       })
       .where(eq(webhooks.id, webhook.id))
-      .returning({ active: webhooks.active });
+      .returning({ active: webhooks.active, failureCount: webhooks.failureCount });
+    // The count that switched the webhook off, when this failure did it.
+    const disabledAt =
+      counted && !counted.active && counted.failureCount >= WEBHOOK_DISABLE_AFTER_FAILURES
+        ? counted.failureCount
+        : undefined;
 
     let reason: "max_attempts" | "webhook_disabled" | undefined;
     if (attempts >= WEBHOOK_MAX_ATTEMPTS) reason = "max_attempts";
@@ -185,7 +235,7 @@ export async function deliverWebhook(
         .update(webhookDeliveries)
         .set({ ...attempted, status: "dead", nextAttemptAt: null })
         .where(open);
-      return { status: "dead", attempts, responseCode, reason };
+      return { result: { status: "dead", attempts, responseCode, reason }, disabledAt };
     }
     const retryAfterSeconds = webhookRetryDelaySeconds(attempts);
     await tx
@@ -196,7 +246,18 @@ export async function deliverWebhook(
         nextAttemptAt: new Date(deps.now().getTime() + retryAfterSeconds * 1000),
       })
       .where(open);
-    return { status: "failed", attempts, responseCode, retryAfterSeconds };
+    return { result: { status: "failed", attempts, responseCode, retryAfterSeconds } };
   });
+  if (disabledAt !== undefined) {
+    // Fan-out skips an inactive webhook without a row, so this line is the only trace of why
+    // its events stop. The delivery line may say `max_attempts` for the same attempt.
+    const fields: LogFields = {
+      webhookId: webhook.id,
+      wid: webhook.workspaceId,
+      failureCount: disabledAt,
+    };
+    if (reqId !== undefined) fields.reqId = reqId;
+    deps.log.warn("webhook.disabled", fields);
+  }
   return report(result, noResponse);
 }

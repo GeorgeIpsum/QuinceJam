@@ -1145,6 +1145,8 @@ export function verifyWebhookSignature(secret: string, header: string, body: str
 
 `data` per type: `board.created`, `board.updated`, `board.deleted` carry `{ board: Board }` (the REST DTO); `board.snapshotted` carries `{ board_id, seq, size_bytes }`; `ping` carries `{}`. The webhook secret is shown once as `whsec_<64 hex>`; the database stores `secret_hash` = SHA-256 hex of that string, and that hash is the HMAC key (D9). Delivery state: `pending`, then `ok` on any 2xx; `failed` after a failed attempt that will be retried (`next_attempt_at` set, retry delay `min(30 * 2^(attempts-1), 3600)` seconds through `message.retry({ delaySeconds })`); `dead` when `attempts` reaches 8 or the webhook is inactive. `webhooks.failure_count` goes up on every failed attempt and resets to 0 on success; at 8 the webhook is set `active = false`.
 
+Delivery rules fixed by Plan 05: the deliveries of one `qj-webhooks` batch run side by side, at most five requests are open at once (a Workers invocation may have six connections waiting for response headers), and the 10 s timeout of a request starts when the request does, not while it waits for a slot. `X-QJ-Request-Id` is sent only when the message's `reqId` matches `^[A-Za-z0-9._:-]{1,128}$`, the pattern of 5.12. The failure that switches a webhook off writes one `webhook.disabled` log line at `warn` with `webhookId`, `wid` and `failureCount`; no audit event is written for it.
+
 ### 5.9 `@quincejam/protocol/frames` (Plan 04)
 
 Binary WebSocket messages only. The single text message is `ping`, answered `pong` by `setWebSocketAutoResponse`; any other text message is `BAD_FRAME`.
